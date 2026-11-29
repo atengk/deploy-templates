@@ -88,6 +88,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
+          sbom: false
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             IMAGE_VERSION=${{ steps.meta.outputs.semver_version }}
@@ -266,6 +267,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
+          sbom: false
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             APP_VERSION=${{ github.ref_name }}
@@ -343,6 +345,202 @@ jobs:
           name: sbom-${{ matrix.stack }}
           path: ${{ runner.temp }}/sbom/${{ matrix.stack }}-${{ github.ref_name }}-hardened.spdx.json
           if-no-files-found: error
+
+  mirror-acr-images:
+    name: 镜像源同步：非阻断复制双架构镜像至阿里云 ACR
+    needs:
+      - publish-base-images
+      - publish-app-images
+    if: ${{ vars.ACR_REGISTRY != '' && vars.ACR_NAMESPACE != '' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: 检查 ACR 登录凭据是否已配置
+        id: acr_gate
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          if [ -z "${ACR_USERNAME}" ] || [ -z "${ACR_PASSWORD}" ]; then
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::未配置 ACR_USERNAME 或 ACR_PASSWORD，跳过阿里云 ACR 国内镜像源同步。"
+          else
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: 下载第一阶段基础运行镜像元数据制品
+        if: steps.acr_gate.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: base-image-meta-*
+          path: ${{ runner.temp }}/acr-meta
+
+      - name: 下载第二阶段应用参考镜像元数据制品
+        if: steps.acr_gate.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: image-meta-*
+          path: ${{ runner.temp }}/acr-meta
+
+      - name: 登录 GHCR（源镜像仓库）
+        if: steps.acr_gate.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 登录阿里云 ACR（国内镜像源）
+        if: steps.acr_gate.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: 安装并校验 crane CLI（v0.22.1）
+        if: steps.acr_gate.outputs.enabled == 'true'
+        run: |
+          CRANE_VERSION="v0.22.1"
+          CRANE_SHA256="0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "${TMP_DIR}"' EXIT
+          curl -fsSL "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" -o "${TMP_DIR}/crane.tar.gz"
+          echo "${CRANE_SHA256}  ${TMP_DIR}/crane.tar.gz" | sha256sum -c -
+          tar -xzf "${TMP_DIR}/crane.tar.gz" -C "${TMP_DIR}"
+          CRANE_BIN="$(find "${TMP_DIR}" -maxdepth 2 -type f -name crane | head -n 1)"
+          test -n "${CRANE_BIN}" && test -s "${CRANE_BIN}"
+          sudo install -m 0755 "${CRANE_BIN}" /usr/local/bin/crane
+          crane version
+
+      - name: 零重编同步双架构基础与参考应用镜像至阿里云 ACR
+        if: steps.acr_gate.outputs.enabled == 'true'
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+          META_ROOT: ${{ runner.temp }}/acr-meta
+        run: |
+          python3 - <<'PYEOF'
+          import glob
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+
+          acr_registry = os.environ["ACR_REGISTRY"].strip().rstrip("/")
+          acr_namespace = os.environ["ACR_NAMESPACE"].strip().strip("/")
+          meta_root = os.environ["META_ROOT"]
+          acr_prefix = f"{acr_registry}/{acr_namespace}"
+
+          def run_cmd(cmd, retries=3):
+              delays = (5, 15, 0)
+              last_err = ""
+              for attempt in range(retries):
+                  proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  if proc.returncode == 0:
+                      return proc.stdout
+                  last_err = proc.stdout.strip()
+                  if attempt < retries - 1:
+                      wait_s = delays[attempt]
+                      print(f"[WARN] 命令执行失败（第 {attempt + 1}/{retries} 次），{wait_s}s 后重试：{' '.join(cmd)}", flush=True)
+                      print(last_err, flush=True)
+                      time.sleep(wait_s)
+              raise RuntimeError(f"命令在 {retries} 次重试后仍失败：{' '.join(cmd)}\n{last_err}")
+
+          sync_tasks = []
+
+          base_records = {}
+          for path in glob.glob(os.path.join(meta_root, "base-image-meta-*", "*.json")):
+              with open(path, encoding="utf-8") as fh:
+                  item = json.load(fh)
+                  base_records[item["name"]] = item
+          assert len(base_records) == 2, f"基础镜像元数据数量异常：{len(base_records)}"
+
+          for base_name in ("openjdk21-jre", "nginx-unprivileged"):
+              b = base_records[base_name]
+              sync_tasks.append({
+                  "name": base_name,
+                  "src_ref": f"{b['image_repo']}@{b['digest']}",
+                  "dst_repo": f"{acr_prefix}/{base_name}",
+                  "tags": [b["immutable_tag"], b["rolling_tag"], "latest"],
+                  "digest": b["digest"],
+              })
+
+          app_order = [
+              ("spring-boot-jar", "quickstart"),
+              ("spring-boot-jar", "production"),
+              ("spring-boot-jar", "hardened"),
+              ("vue3-pnpm", "quickstart"),
+              ("vue3-pnpm", "production"),
+              ("vue3-pnpm", "hardened"),
+          ]
+          app_records = {}
+          for path in glob.glob(os.path.join(meta_root, "image-meta-*", "*.json")):
+              with open(path, encoding="utf-8") as fh:
+                  item = json.load(fh)
+                  app_records[(item["stack"], item["tier"])] = item
+          assert len(app_records) == 6, f"应用镜像元数据数量异常：{len(app_records)}"
+
+          for key in app_order:
+              item = app_records[key]
+              tags = [item["immutable_tag"], item["float_tag"]]
+              if item.get("has_latest"):
+                  tags.append("latest")
+              sync_tasks.append({
+                  "name": f"{item['stack']}:{item['tier']}",
+                  "src_ref": f"{item['image_repo']}@{item['digest']}",
+                  "dst_repo": f"{acr_prefix}/{item['stack']}",
+                  "tags": tags,
+                  "digest": item["digest"],
+              })
+
+          summary_rows = []
+          failures = []
+
+          for task in sync_tasks:
+              first_tag = task["tags"][0]
+              primary_dst = f"{task['dst_repo']}:{first_tag}"
+              try:
+                  print(f"[INFO] 同步多架构镜像：{task['src_ref']} -> {primary_dst}", flush=True)
+                  run_cmd(["crane", "copy", task["src_ref"], primary_dst], retries=3)
+
+                  manifest_raw = run_cmd(["crane", "manifest", primary_dst], retries=2)
+                  if '"amd64"' not in manifest_raw or '"arm64"' not in manifest_raw:
+                      raise RuntimeError(f"ACR 远端清单缺少双架构平台记录：{primary_dst}")
+
+                  for extra_tag in task["tags"][1:]:
+                      extra_dst = f"{task['dst_repo']}:{extra_tag}"
+                      try:
+                          run_cmd(["crane", "tag", primary_dst, extra_tag], retries=2)
+                      except RuntimeError:
+                          print(f"[WARN] crane tag 失败，回退至 crane copy：{extra_dst}", flush=True)
+                          run_cmd(["crane", "copy", task["src_ref"], extra_dst], retries=3)
+
+                  summary_rows.append((task["dst_repo"], ", ".join(task["tags"]), "同步成功", task["digest"]))
+                  print(f"[PASS] 完成同步：{task['dst_repo']} [{', '.join(task['tags'])}]", flush=True)
+              except Exception as exc:
+                  err_msg = str(exc).splitlines()[0]
+                  failures.append(f"{task['name']}: {err_msg}")
+                  summary_rows.append((task["dst_repo"], ", ".join(task["tags"]), f"同步失败（已非阻断降级）：{err_msg}", task["digest"]))
+                  print(f"::warning::阿里云 ACR 镜像同步失败（{task['name']}）：{exc}", flush=True)
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write("### 阿里云 ACR 国内镜像源同步结果\n\n")
+                  sf.write("| 目标仓库 | 同步标签 | 状态 | Digest |\n")
+                  sf.write("| :--- | :--- | :--- | :--- |\n")
+                  for repo, tag_str, status, digest in summary_rows:
+                      sf.write(f"| `{repo}` | `{tag_str}` | {status} | `{digest}` |\n")
+                  sf.write("\n")
+
+          if failures:
+              print(f"::warning::共 {len(failures)} 组阿里云 ACR 镜像同步失败，已按非阻断策略降级，不影响 GHCR 主发布与 Release 创建。", flush=True)
+              sys.exit(1)
+          PYEOF
 
   create-release:
     name: 打包全量离线产物并创建 GitHub Release
@@ -438,6 +636,8 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           META_ROOT: ${{ runner.temp }}/downloaded-artifacts
           NOTES_FILE: ${{ runner.temp }}/RELEASE_NOTES.md
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
         run: |
           python3 - <<'PYEOF'
           import glob
@@ -448,6 +648,8 @@ jobs:
           commit_sha = os.environ["COMMIT_SHA"]
           meta_root = os.environ["META_ROOT"]
           notes_file = os.environ["NOTES_FILE"]
+          acr_registry = os.environ.get("ACR_REGISTRY", "").strip().rstrip("/")
+          acr_namespace = os.environ.get("ACR_NAMESPACE", "").strip().strip("/")
 
           base_records = {}
           for path in glob.glob(os.path.join(meta_root, "base-image-meta-*", "*.json")):
@@ -519,6 +721,34 @@ jobs:
               f"docker pull {sb_hardened['image_repo']}@{sb_hardened['digest']}",
               f"docker pull {vue_hardened['image_repo']}@{vue_hardened['digest']}",
               "```",
+          ])
+
+          if acr_registry and acr_namespace:
+              acr_prefix = f"{acr_registry}/{acr_namespace}"
+              semver_version = tag_name.lstrip("v")
+              lines.extend([
+                  "",
+                  "## 阿里云 ACR 国内镜像源坐标（非阻断同步）",
+                  "",
+                  "> 国内网络环境下拉取 `ghcr.io` 受限时，可替换为以下由发版流水线非阻断同步的阿里云 ACR 国内镜像源地址（与 GHCR 保持同 Digest；若遇跨境同步抖动，请查看该次发版 Actions `mirror-acr-images` 作业状态）：",
+                  "",
+                  "| 镜像 | 国内镜像源坐标 | 可用标签 |",
+                  "| :--- | :--- | :--- |",
+                  f"| `openjdk21-jre` | `{acr_prefix}/openjdk21-jre:{semver_version}` | `:21-bookworm`、`:latest` |",
+                  f"| `nginx-unprivileged` | `{acr_prefix}/nginx-unprivileged:{semver_version}` | `:1.30-alpine`、`:latest` |",
+                  f"| `spring-boot-jar` | `{acr_prefix}/spring-boot-jar:{semver_version}-hardened` | `:quickstart`、`:production`、`:hardened`、`:latest` |",
+                  f"| `vue3-pnpm` | `{acr_prefix}/vue3-pnpm:{semver_version}-hardened` | `:quickstart`、`:production`、`:hardened`、`:latest` |",
+                  "",
+                  "```bash",
+                  "# 国内一键拉取示例（以企业加固级与基础运行镜像为例）",
+                  f"docker pull {acr_prefix}/spring-boot-jar:{semver_version}-hardened",
+                  f"docker pull {acr_prefix}/vue3-pnpm:{semver_version}-hardened",
+                  f"docker pull {acr_prefix}/openjdk21-jre:21-bookworm",
+                  f"docker pull {acr_prefix}/nginx-unprivileged:1.30-alpine",
+                  "```",
+              ])
+
+          lines.extend([
               "",
               "## 离线发版产物清单",
               "",

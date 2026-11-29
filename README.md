@@ -23,17 +23,17 @@
 ## 基础运行镜像导航（`base-images/`）
 
 > [!NOTE]
-> **首次使用或离线/私有环境提示**：双技术栈全部三个**交付等级**的 `Dockerfile` 与 `Dockerfile.artifact` 默认均继承以下两份自建**基础运行镜像**。若尚未触发标签正式发版或在无法匿名拉取公开 GHCR 镜像的环境中构建下游镜像，请先执行一次基础运行镜像构建脚本预置本地基础镜像：
+> **首次使用、国内网络或离线/私有环境提示**：双技术栈全部三个**交付等级**的 `Dockerfile` 与 `Dockerfile.artifact` 默认均继承以下两份自建**基础运行镜像**。国内网络环境拉取 `ghcr.io` 受限时，可直接替换为同步至阿里云 ACR 的国内镜像源（`registry.cn-chengdu.aliyuncs.com/atengk/...`）；若在无外网或离线环境中构建，请先执行一次基础运行镜像构建脚本预置本地基础镜像：
 >
 > ```bash
 > bash base-images/openjdk21-jre/build.sh
 > bash base-images/nginx-unprivileged/build.sh
 > ```
 
-| 基础运行镜像 | GHCR 坐标 | 适用技术栈 | 核心基线 |
-| :--- | :--- | :--- | :--- |
-| [`openjdk21-jre`](./base-images/openjdk21-jre/README.md) | `ghcr.io/atengk/openjdk21-jre:21-bookworm` | `spring-boot-jar`（全部三级） | Debian Bookworm Slim + Temurin 21 JRE（只读 `/opt/jdk`）、`10001:10001`、`/opt/app/{config,data,logs,tmp}`、`tini`、`curl`、`zh_CN.UTF-8`、中文字体与剥离 SUID/SGID |
-| [`nginx-unprivileged`](./base-images/nginx-unprivileged/README.md) | `ghcr.io/atengk/nginx-unprivileged:1.30-alpine` | `vue3-pnpm`（全部三级） | `nginx/nginx-unprivileged:1.30-alpine`（`101:101`、端口 `8080`）、`tzdata`、`Asia/Shanghai`、预建 `/tmp/app-runtime` 与 `/tmp/nginx/*` 及剥离 SUID/SGID |
+| 基础运行镜像 | GHCR 主源坐标 | 阿里云 ACR 国内镜像源 | 适用技术栈 | 核心基线 |
+| :--- | :--- | :--- | :--- | :--- |
+| [`openjdk21-jre`](./base-images/openjdk21-jre/README.md) | `ghcr.io/atengk/openjdk21-jre:21-bookworm` | `registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm` | `spring-boot-jar`（全部三级） | Debian Bookworm Slim + Temurin 21 JRE（只读 `/opt/jdk`）、`10001:10001`、`/opt/app/{config,data,logs,tmp}`、`tini`、`curl`、`zh_CN.UTF-8`、中文字体与剥离 SUID/SGID |
+| [`nginx-unprivileged`](./base-images/nginx-unprivileged/README.md) | `ghcr.io/atengk/nginx-unprivileged:1.30-alpine` | `registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged:1.30-alpine` | `vue3-pnpm`（全部三级） | `nginx/nginx-unprivileged:1.30-alpine`（`101:101`、端口 `8080`）、`tzdata`、`Asia/Shanghai`、预建 `/tmp/app-runtime` 与 `/tmp/nginx/*` 及剥离 SUID/SGID |
 
 ## 技术栈与部署载体导航矩阵
 
@@ -113,7 +113,8 @@ pnpm --dir templates/vue3-pnpm/app build
 
 1. **`publish-base-images`**：跨架构构建推送 `linux/amd64` + `linux/arm64` 双栈**基础运行镜像**并生成 SPDX SBOM；
 2. **`publish-app-images`**：锁定当次不可变基础镜像 Digest 构建并推送 6 份双架构应用参考镜像与 `hardened` SBOM；
-3. **`create-release`**：合流 4 份 SBOM 与 [`scripts/package-release.sh`](./scripts/package-release.sh) 构建的 5 份离线归档（共 10 个附件）上传至 GitHub Release。
+3. **`mirror-acr-images`（可选非阻断）**：当仓库配置了阿里云 ACR Variables / Secrets 时，零重编跨仓复制上述全部 4 个双架构镜像至阿里云 ACR 国内镜像源，异常仅告警、不阻塞主发版与 Release；
+4. **`create-release`**：合流 4 份 SBOM 与 [`scripts/package-release.sh`](./scripts/package-release.sh) 构建的 5 份离线归档（共 10 个附件）上传至 GitHub Release。
 
 ### 1. 两级 GHCR 容器镜像坐标
 
@@ -135,7 +136,32 @@ docker run --rm -p 8080:8080 --read-only --cap-drop=ALL --tmpfs /tmp:rw,noexec,n
   ghcr.io/atengk/vue3-pnpm:hardened
 ```
 
-### 2. GitHub Release 离线交付件清单
+### 2. 阿里云 ACR 国内镜像源（国内加速拉取）
+
+面向国内网络拉取 `ghcr.io` 受限的场景，每次正式发版都会通过 `mirror-acr-images` 作业非阻断地将全部 4 个双架构镜像按同 Digest 复制至阿里云 ACR 成都公开命名空间（`registry.cn-chengdu.aliyuncs.com/atengk/<镜像名>`），标签命名规则与 GHCR 完全一致：
+
+| 镜像类型 | 阿里云 ACR 国内坐标 | 可用标签与一键切换变量 |
+| :--- | :--- | :--- |
+| Spring Boot 基础底座 | `registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre` | `:21-bookworm`、`:<semver>`、`:latest`（构建覆盖 `BASE_JRE_IMAGE`） |
+| Vue 3 基础底座 | `registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged` | `:1.30-alpine`、`:<semver>`、`:latest`（构建覆盖 `BASE_NGINX_IMAGE`） |
+| Spring Boot 参考应用 | `registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar` | `:quickstart`、`:production`、`:hardened`、`:<semver>-<tier>`、`:latest`（Compose 覆盖 `APP_IMAGE`） |
+| Vue 3 参考应用 | `registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm` | `:quickstart`、`:production`、`:hardened`、`:<semver>-<tier>`、`:latest`（Compose 覆盖 `APP_IMAGE`） |
+
+```bash
+# 国内直拉应用参考镜像示例
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:hardened
+
+# 国内构建或编排时免改文件一键切换基础底座与应用坐标
+BASE_JRE_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm \
+APP_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production \
+  docker compose -f templates/spring-boot-jar/deploy/compose/production/compose.yaml pull
+```
+
+> [!TIP]
+> 若你 Fork 本仓库并同步至自建阿里云 ACR，只需在仓库 Settings 中配置 Variables（`ACR_REGISTRY`、`ACR_NAMESPACE`）与 Secrets（`ACR_USERNAME`、`ACR_PASSWORD`），并提前在 ACR 控制台确保目标命名空间或 4 个仓库为**公开**属性即可。
+
+### 3. GitHub Release 离线交付件清单
 
 每次正式发布在 GitHub Release 页面提供以下离线**发版产物**及校验清单（不附加臃肿的容器镜像 `.tar` 导出包）：
 
@@ -178,7 +204,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 │   ├── openjdk21-jre/               # Spring Boot 3 加固 JRE 基础运行镜像与自验收脚本
 │   └── nginx-unprivileged/          # Vue 3 非特权 Nginx 基础运行镜像与自验收脚本
 ├── docs/
-│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0008）
+│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0009）
 │   └── agents/                      # 领域建模与 Issue 分诊协作规范
 ├── scripts/
 │   ├── lib/
@@ -204,6 +230,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
     - [ADR-0006：仅后端引入 Shell 脚本托管部署载体](./docs/adr/0006-shell-target-for-non-systemd-backend-hosts.md)
     - [ADR-0007：两级 GHCR 坐标与两阶段发版](./docs/adr/0007-flat-ghcr-coordinates-and-two-stage-release.md)
     - [ADR-0008：全三级统一基础运行镜像与双构建形态](./docs/adr/0008-unified-base-images-and-artifact-dockerfiles.md)
+    - [ADR-0009：以 GHCR 为主源并接入阿里云 ACR 非阻断国内镜像源](./docs/adr/0009-aliyun-acr-non-blocking-domestic-mirror.md)
   - 代理协作指南：[`AGENTS.md`](./AGENTS.md)、[`domain.md`](./docs/agents/domain.md)、[`issue-tracker.md`](./docs/agents/issue-tracker.md)、[`triage-labels.md`](./docs/agents/triage-labels.md)
   - 工程基线文件：[`.gitattributes`](./.gitattributes)、[`.editorconfig`](./.editorconfig)、[`.gitignore`](./.gitignore)
 

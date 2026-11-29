@@ -46,3 +46,5 @@ chmod +x build.sh
 
 > [!TIP]
 > 原生 `docker build` 同样可直接执行：`DOCKER_BUILDKIT=1 docker build --build-arg IMAGE_VERSION=21-bookworm -t ghcr.io/atengk/openjdk21-jre:21-bookworm base-images/openjdk21-jre`。
+>
+> 国内网络环境如需直接拉取已发版底座而跳过本地编译，可使用同步至阿里云 ACR 的国内镜像源：`docker pull registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm`。

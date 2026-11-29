@@ -51,22 +51,28 @@ DOCKERFILE=Dockerfile.artifact docker compose --env-file .env.example up -d --bu
 # 若 Jar 位于其他路径（如 target/my.jar）：
 # DOCKERFILE=Dockerfile.artifact JAR_PATH=target/my.jar docker compose --env-file .env.example up -d --build --wait
 
-# 国内网络环境下通过构建参数切换构建镜像代理、自建基础运行镜像与 Maven 镜像加速源
+# 国内网络环境下通过参数切换构建代理、阿里云 ACR 基础底座与 Maven 镜像加速源
 BASE_IMAGE_REGISTRY=docker.m.daocloud.io \
-BASE_JRE_IMAGE=ghcr.io/atengk/openjdk21-jre:21-bookworm \
+BASE_JRE_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm \
 MAVEN_MIRROR_URL=https://maven.aliyun.com/repository/public \
 APP_VERSION=v0.1.0 \
   docker compose --env-file .env.example up -d --build --wait
 ```
 
-### 2. 直接拉取 GHCR 镜像启动与停止
+### 2. 直接拉取 GHCR 或阿里云 ACR 镜像启动与停止
 
 ```bash
 cd templates/spring-boot-jar/deploy/compose/production
 
-# 拉取对应交付等级已发布镜像（不触发本地构建）
+# 拉取对应交付等级已发布镜像（不触发本地构建；国内可指定 APP_IMAGE 切换阿里云 ACR）
 docker compose pull
 docker compose --env-file .env.example up -d --no-build --wait
+
+# 国内网络免改 compose.yaml 直接拉取阿里云 ACR 镜像源启动示例
+APP_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production \
+  docker compose --env-file .env.example pull
+APP_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production \
+  docker compose --env-file .env.example up -d --no-build --wait
 
 # 触发 SIGTERM 优雅停机（最长等待 stop_grace_period: 30s）并清理容器
 docker compose down

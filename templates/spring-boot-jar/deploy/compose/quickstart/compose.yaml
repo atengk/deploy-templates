@@ -1,7 +1,7 @@
 # 快速级（quickstart）Spring Boot 3 Docker Compose 独立副本，面向本地快速构建与单端口体验
 services:
   app:
-    image: ghcr.io/atengk/spring-boot-jar:quickstart
+    image: ${APP_IMAGE:-ghcr.io/atengk/spring-boot-jar:quickstart}
     build:
       context: ../../..
       dockerfile: deploy/docker/quickstart/${DOCKERFILE:-Dockerfile}

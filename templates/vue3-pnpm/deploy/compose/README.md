@@ -49,14 +49,15 @@ DOCKERFILE=Dockerfile.artifact docker compose --env-file .env.example up -d --bu
 # 若静态产物位于其他路径（如 dist/）：
 # DOCKERFILE=Dockerfile.artifact DIST_DIR=dist docker compose --env-file .env.example up -d --build --wait
 
-# 国内网络环境下通过构建参数切换基础镜像代理与 npm/pnpm 镜像源
+# 国内网络环境下通过构建参数切换基础镜像代理、阿里云 ACR 底座与 npm/pnpm 镜像源
 BASE_IMAGE_REGISTRY=docker.m.daocloud.io \
+BASE_NGINX_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged:1.30-alpine \
 PNPM_REGISTRY=https://registry.npmmirror.com \
 APP_VERSION=1.0.0 \
   docker compose --env-file .env.example up -d --build --wait
 ```
 
-### 2. 直接拉取 GHCR 发布镜像启动
+### 2. 直接拉取 GHCR 或阿里云 ACR 发布镜像启动
 
 ```bash
 cd templates/vue3-pnpm/deploy/compose/production
@@ -64,6 +65,12 @@ cd templates/vue3-pnpm/deploy/compose/production
 # 拉取对应交付等级已发布镜像（不触发本地构建）
 docker compose pull
 docker compose --env-file .env.example up -d --no-build --wait
+
+# 国内网络免改 compose.yaml 直接拉取阿里云 ACR 镜像源启动示例
+APP_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production \
+  docker compose --env-file .env.example pull
+APP_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production \
+  docker compose --env-file .env.example up -d --no-build --wait
 
 # 停止并清理容器资源
 docker compose down

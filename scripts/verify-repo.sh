@@ -366,7 +366,11 @@ check_avoid_terms() {
   avoid_regex+="自""动部署|"
   avoid_regex+="日""常 CI|"
   avoid_regex+="镜像""压缩包|"
-  avoid_regex+="临时""构建物"
+  avoid_regex+="临时""构建物|"
+  avoid_regex+="多头""源|"
+  avoid_regex+="双""主库|"
+  avoid_regex+="备用""私服|"
+  avoid_regex+="分叉""镜像"
   avoid_regex+=")"
 
   hits="$(

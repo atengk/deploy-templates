@@ -39,3 +39,6 @@ chmod +x build.sh
 # 4. 多架构构建（amd64 + arm64）并推送镜像仓库
 ./build.sh --repo ghcr.io/atengk/nginx-unprivileged --tag 1.30-alpine --push
 ```
+
+> [!TIP]
+> 国内网络环境如需直接拉取已发版底座而跳过本地编译，可使用同步至阿里云 ACR 的国内镜像源：`docker pull registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged:1.30-alpine`。

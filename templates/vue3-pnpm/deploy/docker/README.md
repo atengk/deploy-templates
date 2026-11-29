@@ -6,7 +6,7 @@
 - `Dockerfile.artifact` + `Dockerfile.artifact.dockerignore`（**产物构建**）：直接接收外部预先构建好的静态产物目录（默认 `app/dist`，可通过 `DIST_DIR` 覆盖），屏蔽 `node_modules` 与源码实现毫秒级装配。
 
 > [!NOTE]
-> **首次使用或离线/私有环境提示**：若本地与私有镜像库尚无基础运行镜像，请先在仓库根目录执行 `bash base-images/nginx-unprivileged/build.sh` 预构建本地 `ghcr.io/atengk/nginx-unprivileged:1.30-alpine`。
+> **首次使用、国内网络或离线/私有环境提示**：若本地与私有镜像库尚无基础运行镜像，请先在仓库根目录执行 `bash base-images/nginx-unprivileged/build.sh` 预构建本地 `ghcr.io/atengk/nginx-unprivileged:1.30-alpine`；国内网络也可直接通过 `--build-arg BASE_NGINX_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged:1.30-alpine` 切换阿里云 ACR 公开底座。
 
 ## 目录拓扑
 
@@ -133,11 +133,15 @@ docker stop vue3-hardened
 ### 4. 国内源构建与安全审计参考命令
 
 ```bash
-# 使用国内源构建示例（请按实际可用镜像代理地址替换）
+# 使用国内源与阿里云 ACR 基础底座构建示例（请按实际可用镜像代理地址替换）
 docker build -f deploy/docker/production/Dockerfile \
   --build-arg BASE_IMAGE_REGISTRY=docker.m.daocloud.io \
+  --build-arg BASE_NGINX_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged:1.30-alpine \
   --build-arg PNPM_REGISTRY=https://registry.npmmirror.com \
   -t vue3-pnpm:production .
+
+# 或直接拉取阿里云 ACR 已同步应用参考镜像
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production
 
 # Dockerfile 静态检查（覆盖源码构建与产物构建全部 6 份）与容器镜像漏洞扫描
 hadolint \

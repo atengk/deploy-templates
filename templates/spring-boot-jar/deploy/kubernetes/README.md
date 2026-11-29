@@ -95,12 +95,13 @@ curl -fsS http://127.0.0.1:18081/actuator/prometheus | head -n 5
 
 ## 镜像替换说明
 
-每个交付等级的 `kustomization.yaml` 均已预留标准 `images:` 覆盖块，无需改动原生 `deployment.yaml` 即可一行切换私有镜像仓库与不可变版本标识：
+每个交付等级的 `kustomization.yaml` 均已预留标准 `images:` 覆盖块，无需改动原生 `deployment.yaml` 即可一行切换阿里云 ACR 国内镜像源、企业私有镜像仓库与不可变版本标识：
 
 ```yaml
 images:
   - name: ghcr.io/atengk/spring-boot-jar
-    newName: registry.example.com/your-org/spring-boot-jar
+    # 国内集群可切换为阿里云 ACR 国内镜像源（企业私有库同理）：
+    newName: registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar
     newTag: "1.0.0-hardened"
     # 或移除 newTag 并直接锁定不可变镜像摘要：
     # digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

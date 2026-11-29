@@ -408,6 +408,10 @@ jobs:
           assert rel_jobs["publish-base-images"]["permissions"] == {"contents": "read", "packages": "write"}
           assert rel_jobs["publish-app-images"]["needs"] == "publish-base-images"
           assert rel_jobs["publish-app-images"]["permissions"] == {"contents": "read", "packages": "write"}
+          assert "mirror-acr-images" in rel_jobs, "release.yml 缺少阿里云 ACR 非阻断同步作业 mirror-acr-images"
+          assert set(rel_jobs["mirror-acr-images"]["needs"]) == {"publish-base-images", "publish-app-images"}
+          assert rel_jobs["mirror-acr-images"]["permissions"] == {"contents": "read"}
+          assert rel_jobs["mirror-acr-images"].get("continue-on-error") is True, "mirror-acr-images 必须设置 continue-on-error: true 以避免阻断发版"
           assert set(rel_jobs["create-release"]["needs"]) == {"publish-base-images", "publish-app-images"}
           assert rel_jobs["create-release"]["permissions"] == {"contents": "write"}
           assert ("write" + "-all") not in rel_text and ("docker " + "save") not in rel_text

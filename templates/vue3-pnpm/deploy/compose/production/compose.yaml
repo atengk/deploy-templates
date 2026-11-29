@@ -2,7 +2,7 @@
 # 具备非特权端口 8080、运行时配置注入、健康检查、资源限额与日志滚动
 services:
   app:
-    image: ghcr.io/atengk/vue3-pnpm:production
+    image: ${APP_IMAGE:-ghcr.io/atengk/vue3-pnpm:production}
     build:
       context: ../../..
       dockerfile: deploy/docker/production/${DOCKERFILE:-Dockerfile}

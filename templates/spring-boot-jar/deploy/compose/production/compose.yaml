@@ -2,7 +2,7 @@
 # 具备自建加固 JRE 底座、非 root 运行（10001）、tini + entrypoint.sh 4 层参数、8081 管理端口隔离、readiness 探针、资源限额与 30s 优雅停机
 services:
   app:
-    image: ghcr.io/atengk/spring-boot-jar:production
+    image: ${APP_IMAGE:-ghcr.io/atengk/spring-boot-jar:production}
     build:
       context: ../../..
       dockerfile: deploy/docker/production/${DOCKERFILE:-Dockerfile}

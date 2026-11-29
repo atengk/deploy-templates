@@ -6,7 +6,7 @@
 - `Dockerfile.artifact` + `Dockerfile.artifact.dockerignore`（**产物构建**）：直接接收外部预先构建好的可执行 Jar（如 CI 前置编译产出或 Gradle 产物），`production`/`hardened` 在同一 JRE 底座内完成 `jarmode=tools` 分层解包与权限收敛，全程零 Maven 依赖、构建速度极快。
 
 > [!NOTE]
-> **首次使用或离线/私有环境提示**：若本地与私有镜像库尚无基础运行镜像，请先在仓库根目录执行 `bash base-images/openjdk21-jre/build.sh` 预构建本地 `ghcr.io/atengk/openjdk21-jre:21-bookworm`。
+> **首次使用、国内网络或离线/私有环境提示**：若本地与私有镜像库尚无基础运行镜像，请先在仓库根目录执行 `bash base-images/openjdk21-jre/build.sh` 预构建本地 `ghcr.io/atengk/openjdk21-jre:21-bookworm`；国内网络也可直接通过 `--build-arg BASE_JRE_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm` 切换阿里云 ACR 公开底座。
 
 ## 目录结构
 
@@ -122,17 +122,20 @@ DOCKER_BUILDKIT=1 docker build \
   templates/spring-boot-jar
 ```
 
-如需在国内网络环境下启用加速源，可附加构建参数（例如）：
+如需在国内网络环境下启用加速源或切换阿里云 ACR 国内底座，可附加构建参数（例如）：
 
 ```bash
 docker build \
   -f templates/spring-boot-jar/deploy/docker/production/Dockerfile \
   --build-arg BASE_IMAGE_REGISTRY=docker.m.daocloud.io \
+  --build-arg BASE_JRE_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm \
   --build-arg MAVEN_MIRROR_URL=https://maven.aliyun.com/repository/public \
   --build-arg APP_VERSION=v0.1.0 \
   -t spring-boot-jar:production \
   templates/spring-boot-jar
 ```
+
+如无需本地构建，亦可直接拉取同步至阿里云 ACR 的参考镜像：`docker pull registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production`。
 
 ### 2. 启动运行与黑盒验证
 
