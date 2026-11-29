@@ -1,0 +1,12 @@
+# 构建 OpenJDK 21 JRE 基础运行镜像时忽略无关文档与辅助脚本
+.git
+.gitignore
+.gitattributes
+.editorconfig
+*.md
+*.sh
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

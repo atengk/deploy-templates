@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vue3-pnpm
-          image: ghcr.io/atengk/deploy-templates/vue3-pnpm:production
+          image: ghcr.io/atengk/vue3-pnpm:production
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

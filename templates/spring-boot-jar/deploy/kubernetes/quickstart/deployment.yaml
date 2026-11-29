@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: spring-boot-jar
-          image: ghcr.io/atengk/deploy-templates/spring-boot-jar:quickstart
+          image: ghcr.io/atengk/spring-boot-jar:quickstart
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

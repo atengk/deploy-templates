@@ -2,12 +2,13 @@
 # 具备非特权端口 8080、运行时配置注入、健康检查、资源限额与日志滚动
 services:
   app:
-    image: ghcr.io/atengk/deploy-templates/vue3-pnpm:production
+    image: ghcr.io/atengk/vue3-pnpm:production
     build:
       context: ../../..
       dockerfile: deploy/docker/production/Dockerfile
       args:
         BASE_IMAGE_REGISTRY: ${BASE_IMAGE_REGISTRY:-docker.io}
+        BASE_NGINX_IMAGE: ${BASE_NGINX_IMAGE:-ghcr.io/atengk/nginx-unprivileged:1.30-alpine}
         PNPM_REGISTRY: ${PNPM_REGISTRY:-https://registry.npmjs.org}
         APP_VERSION: ${APP_VERSION:-0.0.0-dev}
     restart: unless-stopped

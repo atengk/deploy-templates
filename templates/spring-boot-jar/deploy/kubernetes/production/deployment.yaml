@@ -37,7 +37,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: spring-boot-jar
-          image: ghcr.io/atengk/deploy-templates/spring-boot-jar:production
+          image: ghcr.io/atengk/spring-boot-jar:production
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

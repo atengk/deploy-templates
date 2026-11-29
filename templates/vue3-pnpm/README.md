@@ -62,5 +62,5 @@ pnpm dev
 | :--- | :--- | :--- | :--- |
 | **Docker** | [`./deploy/docker/README.md`](./deploy/docker/README.md) | 已就绪 | 三级 `Dockerfile`、Nginx 配置与运行时配置注入入口脚本 |
 | **Docker Compose** | [`./deploy/compose/README.md`](./deploy/compose/README.md) | 已就绪 | 单机复用同等级 Docker 构建定义并叠加只读/资源限额编排 |
-| **宿主机直跑（`systemd`）** | [`./deploy/systemd/README.md`](./deploy/systemd/README.md) | 已就绪 | 基于系统 `nginx.service` 的三级站点配置与原子软链发布回滚 |
+| **`systemd` 托管（`systemd`）** | [`./deploy/systemd/README.md`](./deploy/systemd/README.md) | 已就绪 | 基于系统 `nginx.service` 的三级站点配置与原子软链发布回滚（纯静态无常驻进程，不另建重复 `shell` 载体） |
 | **Kubernetes** | [`./deploy/kubernetes/README.md`](./deploy/kubernetes/README.md) | 已就绪 | 原生清单、ConfigMap 注入、`Ingress`（v1）与 Kustomize 聚合入口 |

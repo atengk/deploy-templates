@@ -41,7 +41,7 @@ spec:
       containers:
         - name: vue3-pnpm
           # 重要提示：上线前必须通过 kustomization.yaml 的 images 块锁定为不可变版本标签或 Digest（@sha256:...）
-          image: ghcr.io/atengk/deploy-templates/vue3-pnpm:hardened
+          image: ghcr.io/atengk/vue3-pnpm:hardened
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

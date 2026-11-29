@@ -12,9 +12,14 @@ data:
   # 业务监听端口与独立管理端口隔离配置（8080 仅承载业务流量，8081 专供健康探针与 Prometheus 采集）
   SERVER_PORT: "8080"
   MANAGEMENT_SERVER_PORT: "8081"
-  # 只读根文件系统下内嵌 Tomcat 临时工作目录，需配合挂载在 emptyDir 的 /tmp 使用
-  TOMCAT_BASEDIR: "/tmp/tomcat"
-  # 注：hardened Distroless 镜像无 shell 且已内置容器内存感知 JVM 参数与 -Djava.io.tmpdir=/tmp，此处不再注入 JAVA_OPTS
+  # 只读根文件系统下内嵌 Tomcat 临时工作目录，需配合挂载在 emptyDir 的 /opt/app/tmp 使用
+  TOMCAT_BASEDIR: "/opt/app/tmp/tomcat"
+  # 4 层启动参数与诊断开关（企业加固级已在入口脚本中彻底禁用 JDWP 远程调试）
+  JAVA_AGENT_OPTS: ""
+  JAVA_OPTS: "-XX:MaxRAMPercentage=65.0"
+  APP_OPTS: ""
+  GC_LOG_ENABLED: "true"
+  OOM_DUMP_ENABLED: "true"
   # 应用元信息摘要（APP_VERSION 默认沿用构建期注入值，如需运行时覆盖可按需取消注释）
   APP_NAME: "spring-boot-jar-app"
   # APP_VERSION: "0.1.0"

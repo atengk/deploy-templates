@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 构建并拉起两栈全部等级 Docker 容器与 Compose 编排，黑盒实测外部 HTTP 契约与安全运行时约束。
+# 构建并验收双栈基础运行镜像，再拉起两栈全部等级 Docker 容器与 Compose 编排，黑盒实测外部 HTTP 契约与安全运行时约束。
 #
 # @author Ateng
-# @since 2026-11-27
+# @since 2026-11-28
 
 set -euo pipefail
 
@@ -12,6 +12,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=scripts/lib/common.sh
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/lib/common.sh"
+
+BASE_JRE_IMAGE="${BASE_JRE_IMAGE:-ghcr.io/atengk/openjdk21-jre:21-bookworm}"
+BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE:-ghcr.io/atengk/nginx-unprivileged:1.30-alpine}"
 
 TARGET_STACK="all"
 SKIP_DOCKER="false"
@@ -255,11 +258,51 @@ compose_down() {
   ACTIVE_COMPOSE_FILES=("${next_files[@]+"${next_files[@]}"}")
 }
 
+# 构建并验收对应技术栈的自建基础运行镜像
+build_and_verify_base_image() {
+  local kind="$1"
+  local args=()
+
+  if [[ "${kind}" == "openjdk21-jre" ]]; then
+    local repo="${BASE_JRE_IMAGE%:*}"
+    local tag="${BASE_JRE_IMAGE##*:}"
+    args=(--repo "${repo}" --tag "${tag}")
+    if [[ -n "${BASE_IMAGE_REGISTRY:-}" ]]; then
+      args+=(
+        --base-image "${BASE_IMAGE_REGISTRY}/library/debian:bookworm-slim"
+        --jre-image "${BASE_IMAGE_REGISTRY}/library/eclipse-temurin:21-jre"
+      )
+    fi
+    if [[ -n "${APT_MIRROR:-}" ]]; then
+      args+=(--apt-mirror "${APT_MIRROR}")
+    fi
+    log_info "构建并验收基础运行镜像 -> ${BASE_JRE_IMAGE}"
+    bash "${REPO_ROOT}/base-images/openjdk21-jre/build.sh" "${args[@]}"
+    BUILT_IMAGES+=("${BASE_JRE_IMAGE}")
+  elif [[ "${kind}" == "nginx-unprivileged" ]]; then
+    local repo="${BASE_NGINX_IMAGE%:*}"
+    local tag="${BASE_NGINX_IMAGE##*:}"
+    args=(--repo "${repo}" --tag "${tag}")
+    if [[ -n "${BASE_IMAGE_REGISTRY:-}" ]]; then
+      args+=(--base-image "${BASE_IMAGE_REGISTRY}/nginx/nginx-unprivileged:1.30-alpine")
+    fi
+    if [[ -n "${APK_MIRROR:-}" ]]; then
+      args+=(--apk-mirror "${APK_MIRROR}")
+    fi
+    log_info "构建并验收基础运行镜像 -> ${BASE_NGINX_IMAGE}"
+    bash "${REPO_ROOT}/base-images/nginx-unprivileged/build.sh" "${args[@]}"
+    BUILT_IMAGES+=("${BASE_NGINX_IMAGE}")
+  else
+    log_error "未知基础运行镜像类型：${kind}"
+    return 1
+  fi
+}
+
 build_spring_boot_image() {
   local tier="$1"
-  local image="ghcr.io/atengk/deploy-templates/spring-boot-jar:${tier}"
+  local image="ghcr.io/atengk/spring-boot-jar:${tier}"
   local dockerfile="${REPO_ROOT}/templates/spring-boot-jar/deploy/docker/${tier}/Dockerfile"
-  local context="${REPO_ROOT}/templates/spring-boot-jar/app"
+  local context="${REPO_ROOT}/templates/spring-boot-jar"
   local args=(
     build
     -f "${dockerfile}"
@@ -270,8 +313,8 @@ build_spring_boot_image() {
   if [[ -n "${BASE_IMAGE_REGISTRY:-}" ]]; then
     args+=(--build-arg "BASE_IMAGE_REGISTRY=${BASE_IMAGE_REGISTRY}")
   fi
-  if [[ "${tier}" == "hardened" && -n "${GCR_REGISTRY:-}" ]]; then
-    args+=(--build-arg "GCR_REGISTRY=${GCR_REGISTRY}")
+  if [[ "${tier}" != "quickstart" ]]; then
+    args+=(--build-arg "BASE_JRE_IMAGE=${BASE_JRE_IMAGE}")
   fi
   if [[ -n "${MAVEN_MIRROR_URL:-}" ]]; then
     args+=(--build-arg "MAVEN_MIRROR_URL=${MAVEN_MIRROR_URL}")
@@ -333,7 +376,7 @@ assert_spring_boot_no_otlp_errors() {
   fi
 }
 
-# 统一校验 Spring Boot 3 在 Docker 与 Compose 模式下的安全约束、HTTP 契约、管理端口隔离与优雅停机
+# 统一校验 Spring Boot 3 在 Docker 与 Compose 模式下的安全约束、HTTP 契约、入口脱敏、管理端口隔离与优雅停机
 verify_spring_boot_running_instance() {
   local mode="$1"
   local tier="$2"
@@ -358,9 +401,13 @@ verify_spring_boot_running_instance() {
 
   wait_container_healthy "${cid}" 90
   if [[ "${tier}" == "production" ]]; then
-    assert_container_runtime_security "${cid}" "${label}" "10001" "" "false"
+    assert_container_runtime_security "${cid}" "${label}" "10001" "10001:10001" "false"
   else
-    assert_container_runtime_security "${cid}" "${label}" "" "65532:65532" "true"
+    local probe_path=""
+    if [[ "${mode}" == "docker" ]]; then
+      probe_path="/opt/app/ro-check"
+    fi
+    assert_container_runtime_security "${cid}" "${label}" "10001" "10001:10001" "true" "${probe_path}"
   fi
 
   http_get_assert "http://127.0.0.1:${port}/api/info" "200" "${body_file}" "${hdr_file}"
@@ -368,18 +415,31 @@ verify_spring_boot_running_instance() {
   assert_body_contains "${body_file}" '"otlpEnabled":false' "${label} OTLP 默认关闭"
   http_get_assert "http://127.0.0.1:${port}/actuator/health" "404" "${body_file}" "${hdr_file}"
 
-  if [[ "${tier}" == "hardened" ]]; then
-    docker exec "${cid}" java -Xms8m -Xmx32m -cp /app/app.jar com.ateng.deploy.HealthCheck
-  fi
-
   if [[ -n "${mgmt_port}" ]]; then
     http_get_assert "http://127.0.0.1:${mgmt_port}/actuator/health/readiness" "200" "${body_file}" "${hdr_file}"
     assert_body_contains "${body_file}" '"status":"UP"' "${label} readiness"
     http_get_assert "http://127.0.0.1:${mgmt_port}/actuator/prometheus" "200" "${body_file}" "${hdr_file}"
     assert_body_contains "${body_file}" '# HELP' "${label} prometheus"
-  elif [[ "${tier}" == "production" ]]; then
+  else
     docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/health/readiness >/dev/null
     docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/prometheus | grep -Fq '# HELP'
+  fi
+
+  if [[ "${tier}" == "hardened" && "${mode}" == "docker" ]]; then
+    local logs_text=""
+    logs_text="$(docker logs "${cid}" 2>&1)"
+    if ! grep -Fq '[INFO] java' <<< "${logs_text}"; then
+      log_error "${label} 启动日志缺少 entrypoint.sh 参数回显"
+      return 1
+    fi
+    if grep -Fq 'SUPER_SECRET_123' <<< "${logs_text}"; then
+      log_error "${label} 启动日志未对敏感参数脱敏"
+      return 1
+    fi
+    if grep -Fq 'agentlib:jdwp' <<< "${logs_text}"; then
+      log_error "${label} 企业加固级意外启用了 JDWP 远程调试"
+      return 1
+    fi
   fi
 
   assert_spring_boot_no_otlp_errors "${cid}"
@@ -391,7 +451,7 @@ verify_spring_boot_running_instance() {
 
 verify_spring_boot_docker_tier() {
   local tier="$1"
-  local image="ghcr.io/atengk/deploy-templates/spring-boot-jar:${tier}"
+  local image="ghcr.io/atengk/spring-boot-jar:${tier}"
   local env_file="${REPO_ROOT}/templates/spring-boot-jar/deploy/docker/${tier}/.env.example"
   local cname="dt-verify-sb-${tier}-$$"
   local port=""
@@ -410,9 +470,12 @@ verify_spring_boot_docker_tier() {
   if [[ "${tier}" == "hardened" ]]; then
     run_args+=(
       --read-only
-      --tmpfs "/tmp:rw,noexec,nosuid,size=64m"
+      --tmpfs "/tmp:rw,noexec,nosuid,size=32m"
+      --tmpfs "/opt/app/tmp:rw,noexec,nosuid,size=64m,uid=10001,gid=10001,mode=0750"
       --cap-drop=ALL
       --security-opt=no-new-privileges:true
+      -e "DEBUG_ENABLED=true"
+      -e "APP_OPTS=--app.probe.secret=SUPER_SECRET_123"
     )
   fi
   run_args+=(--env-file "${env_file}" "${image}")
@@ -440,10 +503,10 @@ verify_spring_boot_compose_tier() {
   ACTIVE_COMPOSE_PROJECTS+=("${proj}")
   ACTIVE_COMPOSE_FILES+=("${compose_file}")
 
-  APP_PORT="${port}" APP_VERSION="${APP_VERSION:-0.1.0-ci}" \
+  APP_PORT="${port}" APP_VERSION="${APP_VERSION:-0.1.0-ci}" BASE_JRE_IMAGE="${BASE_JRE_IMAGE}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" config >/dev/null
 
-  APP_PORT="${port}" APP_VERSION="${APP_VERSION:-0.1.0-ci}" \
+  APP_PORT="${port}" APP_VERSION="${APP_VERSION:-0.1.0-ci}" BASE_JRE_IMAGE="${BASE_JRE_IMAGE}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" up -d --build
 
   local cid=""
@@ -457,7 +520,7 @@ verify_spring_boot_compose_tier() {
 
 build_vue3_image() {
   local tier="$1"
-  local image="ghcr.io/atengk/deploy-templates/vue3-pnpm:${tier}"
+  local image="ghcr.io/atengk/vue3-pnpm:${tier}"
   local dockerfile="${REPO_ROOT}/templates/vue3-pnpm/deploy/docker/${tier}/Dockerfile"
   local context="${REPO_ROOT}/templates/vue3-pnpm"
   local args=(
@@ -469,6 +532,9 @@ build_vue3_image() {
 
   if [[ -n "${BASE_IMAGE_REGISTRY:-}" ]]; then
     args+=(--build-arg "BASE_IMAGE_REGISTRY=${BASE_IMAGE_REGISTRY}")
+  fi
+  if [[ "${tier}" != "quickstart" ]]; then
+    args+=(--build-arg "BASE_NGINX_IMAGE=${BASE_NGINX_IMAGE}")
   fi
   if [[ -n "${PNPM_REGISTRY:-}" ]]; then
     args+=(--build-arg "PNPM_REGISTRY=${PNPM_REGISTRY}")
@@ -581,7 +647,7 @@ verify_vue3_running_instance() {
 
 verify_vue3_docker_tier() {
   local tier="$1"
-  local image="ghcr.io/atengk/deploy-templates/vue3-pnpm:${tier}"
+  local image="ghcr.io/atengk/vue3-pnpm:${tier}"
   local cname="dt-verify-vue-${tier}-$$"
   local port=""
   local api_url="https://api-${tier}.ci.example.com/v1"
@@ -646,10 +712,10 @@ verify_vue3_compose_tier() {
   ACTIVE_COMPOSE_PROJECTS+=("${proj}")
   ACTIVE_COMPOSE_FILES+=("${compose_file}")
 
-  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" \
+  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" config >/dev/null
 
-  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" \
+  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" up -d --build
 
   local cid=""
@@ -664,6 +730,15 @@ verify_vue3_compose_tier() {
 run_stack_suite() {
   local stack="$1"
   local tier=""
+
+  if [[ "${SKIP_DOCKER}" != "true" || "${SKIP_COMPOSE}" != "true" ]]; then
+    if [[ "${stack}" == "spring-boot-jar" ]]; then
+      build_and_verify_base_image "openjdk21-jre"
+    else
+      build_and_verify_base_image "nginx-unprivileged"
+    fi
+  fi
+
   for tier in quickstart production hardened; do
     if [[ "${stack}" == "spring-boot-jar" ]]; then
       if [[ "${SKIP_DOCKER}" != "true" ]]; then

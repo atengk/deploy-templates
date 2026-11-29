@@ -12,10 +12,15 @@ data:
   # 业务监听端口与独立管理端口隔离配置（8080 仅承载业务流量，8081 专供健康探针与 Prometheus 采集）
   SERVER_PORT: "8080"
   MANAGEMENT_SERVER_PORT: "8081"
-  # 内嵌 Tomcat 临时工作目录
-  TOMCAT_BASEDIR: "/tmp/tomcat"
-  # 容器内存感知 JVM 参数（配合 Deployment 512Mi 内存限额按需调整）
-  JAVA_OPTS: "-XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom"
+  # 内嵌 Tomcat 临时工作目录（对齐自建基础运行镜像 /opt/app/tmp 目录）
+  TOMCAT_BASEDIR: "/opt/app/tmp/tomcat"
+  # 4 层启动参数与诊断开关（配合 Deployment 512Mi 内存限额按需调整）
+  JAVA_AGENT_OPTS: ""
+  JAVA_OPTS: "-XX:MaxRAMPercentage=65.0"
+  APP_OPTS: ""
+  GC_LOG_ENABLED: "true"
+  OOM_DUMP_ENABLED: "true"
+  DEBUG_ENABLED: "false"
   # 应用元信息摘要（APP_VERSION 默认沿用构建期注入值，如需运行时覆盖可按需取消注释）
   APP_NAME: "spring-boot-jar-app"
   # APP_VERSION: "0.1.0"

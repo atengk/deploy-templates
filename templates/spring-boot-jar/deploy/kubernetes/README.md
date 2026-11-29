@@ -20,7 +20,7 @@ deploy/kubernetes/
 │   ├── ingress.yaml
 │   ├── hpa.yaml
 │   └── pdb.yaml
-└── hardened/                     # 企业加固级：Distroless（65532）、只读根文件系统、/tmp 临时卷、NetworkPolicy 与监控注解
+└── hardened/                     # 企业加固级：通用非 root（10001）、只读根文件系统、读写分离卷、NetworkPolicy 与监控注解
     ├── kustomization.yaml        # 默认不引入 servicemonitor.yaml，保障裸集群零 CRD 报错
     ├── configmap.yaml
     ├── deployment.yaml
@@ -36,12 +36,12 @@ deploy/kubernetes/
 
 | 能力维度 | `quickstart`（快速级） | `production`（生产级） | `hardened`（企业加固级） |
 | :--- | :--- | :--- | :--- |
-| **默认镜像坐标** | `ghcr.io/atengk/deploy-templates/spring-boot-jar:quickstart` | `ghcr.io/atengk/deploy-templates/spring-boot-jar:production` | `ghcr.io/atengk/deploy-templates/spring-boot-jar:hardened`（上线前须锁定不可变标签或 Digest） |
-| **运行用户与容器端口** | 镜像默认用户，单端口 `8080` | 非 root `10001:10001`，业务 `8080` + 管理 `8081` 隔离 | Distroless 非 root `65532:65532`（无 shell），业务 `8080` + 管理 `8081` 隔离 |
-| **配置与 JVM 运行参数** | `Deployment` 内联基础 `env`（`TZ`、`SERVER_PORT`） | 通过 [`./production/configmap.yaml`](./production/configmap.yaml) + `envFrom` 注入 `JAVA_OPTS` 与运行时配置 | 通过 [`./hardened/configmap.yaml`](./hardened/configmap.yaml) + `envFrom` 注入端口与 `TOMCAT_BASEDIR`（沿用镜像内置 JVM 参数） |
-| **只读根文件系统与挂载** | 可写容器层，无临时卷 | 可写容器层 `/tmp`，无显式卷限制 | `readOnlyRootFilesystem: true` + `emptyDir`（`sizeLimit: 64Mi`）挂载覆盖 `/tmp` |
+| **默认镜像坐标** | `ghcr.io/atengk/spring-boot-jar:quickstart` | `ghcr.io/atengk/spring-boot-jar:production` | `ghcr.io/atengk/spring-boot-jar:hardened`（上线前须锁定不可变标签或 Digest） |
+| **运行用户与容器端口** | 镜像默认用户，单端口 `8080` | 通用非 root `10001:10001`，业务 `8080` + 管理 `8081` 隔离 | 通用非 root `10001:10001`（全只读应用层），业务 `8080` + 管理 `8081` 隔离 |
+| **配置与 JVM 运行参数** | `Deployment` 内联基础 `env`（`TZ`、`SERVER_PORT`） | 通过 [`./production/configmap.yaml`](./production/configmap.yaml) 注入 4 层启动参数与开关 | 通过 [`./hardened/configmap.yaml`](./hardened/configmap.yaml) 注入 4 层参数（入口脚本彻底禁用 JDWP 调试） |
+| **只读根文件系统与挂载** | 可写容器层，无临时卷 | 可写容器层，默认使用 `/opt/app/tmp/tomcat` | `readOnlyRootFilesystem: true` + `emptyDir` 挂载 `/tmp`、`/opt/app/tmp`、`/opt/app/logs`、`/opt/app/data`（附 PVC 与只读配置注释） |
 | **特权与 API 访问治理** | 默认容器配置 | `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`、`allowPrivilegeEscalation: false` | 额外叠加 `capabilities.drop: ["ALL"]`、`automountServiceAccountToken: false`、`enableServiceLinks: false` |
-| **健康探针与优雅停机** | `readinessProbe` 探测 `8080` `/actuator/health` | `8081` 管理端口三探针（`startup`/`readiness`/`liveness`）+ `preStop` `sleep 5` + `terminationGracePeriodSeconds: 30` | `8081` 管理端口三探针 + PID 1 JVM 原生接收 `SIGTERM` 优雅停机（无 `/bin/sh` 依赖）+ `terminationGracePeriodSeconds: 30` |
+| **健康探针与优雅停机** | `readinessProbe` 探测 `8080` `/actuator/health` | `8081` 管理端口三探针 + `preStop` `sleep 5` + `terminationGracePeriodSeconds: 30` | `8081` 管理端口三探针 + `preStop` `sleep 5` + `tini` 转发 `SIGTERM` 至 JVM + `terminationGracePeriodSeconds: 30` |
 | **资源与弹性治理** | 单副本（`replicas: 1`），无资源限额 | 2 副本起、CPU/内存 `requests`/`limits`、HPA（`autoscaling/v2`）与 PDB（`policy/v1`） | 2 副本起、资源 `requests`/`limits`、HPA（`autoscaling/v2`）与 PDB（`policy/v1`） |
 | **流量入口与网络隔离** | `Service`（`8080`）+ `Ingress`（`networking.k8s.io/v1`，`ingressClassName: nginx`） | `Service`（仅 `8080`）+ `Ingress`（仅指向 `8080`，含 TLS 占位） | `Service`（仅 `8080`）+ `Ingress` + 默认拒绝加最小放行 `NetworkPolicy`（`8080` 供入口、`8081` 供监控、DNS 出站） |
 | **监控指标采集接入** | Actuator `/actuator/prometheus` 随 `8080` 暴露 | 仅通过 `8081` 暴露 `/actuator/prometheus`（未纳入业务 `Service`） | Pod 模板内置标准 `prometheus.io/scrape` 注解采集 `8081`，另附可选 [`./hardened/servicemonitor.yaml`](./hardened/servicemonitor.yaml) |
@@ -99,7 +99,7 @@ curl -fsS http://127.0.0.1:18081/actuator/prometheus | head -n 5
 
 ```yaml
 images:
-  - name: ghcr.io/atengk/deploy-templates/spring-boot-jar
+  - name: ghcr.io/atengk/spring-boot-jar
     newName: registry.example.com/your-org/spring-boot-jar
     newTag: "1.0.0-hardened"
     # 或移除 newTag 并直接锁定不可变镜像摘要：
@@ -121,12 +121,12 @@ images:
 
 ## 自有集群迁移清单
 
-将本目录模板迁移至自有 Kubernetes 集群或业务 Spring Boot 3 项目时，请逐项核对以下清单：
+将本目录模板迁移至自有 Kubernetes 集群或 Spring Boot 3 项目时，请逐项核对以下清单：
 
 1. **单目录拷贝**：根据目标安全基线，完整拷贝 `quickstart/`、`production/` 或 `hardened/` 目录至自有部署仓库（若仅需原生 `kubectl apply -f`，可移除 `kustomization.yaml` 并直接在 `deployment.yaml` 中替换镜像坐标）。
 2. **锁定镜像坐标**：在 `kustomization.yaml` 的 `images:` 块中将 `newName` 替换为自有镜像仓库地址；`hardened` 上线前必须锁定不可变版本标签或 `digest`。
 3. **分离注入敏感外部依赖**：遵循**单应用交付**边界，切勿将数据库密码、缓存口令或 API Token 写入 `configmap.yaml`；请通过独立 Kubernetes `Secret` 配合 `envFrom` 或 `secretKeyRef` 注入，并在接入外部数据库或 OpenTelemetry Collector（如 `4318/TCP`）时同步在 [`./hardened/networkpolicy.yaml`](./hardened/networkpolicy.yaml) 中追加对应 `egress` 规则。
-4. **核对 JVM 参数与内存限额**：`production` 通过 `configmap.yaml` 的 `JAVA_OPTS` 传递内存百分比参数；`hardened` 基于 Distroless 无 shell 镜像，内存百分比参数已内建于镜像 `ENTRYPOINT`，如调整 Pod `resources.limits.memory`，请同步评估 `-XX:MaxRAMPercentage`（默认 `75.0`）。
+4. **核对 JVM 参数与内存限额**：`production` 与 `hardened` 均通过 `configmap.yaml` 的 `JAVA_OPTS` 传递内存百分比参数（覆盖镜像内 `DEFAULT_JVM_OPTS`），如调整 Pod `resources.limits.memory`，请同步评估 `-XX:MaxRAMPercentage`（默认 `65.0`）。
 5. **调整 `Ingress` 域名与 TLS 证书**：将 `ingress.yaml` 中的占位域名 `spring-boot.example.com` 替换为实际域名，核对集群 `ingressClassName`（默认 `nginx`），并取消 `tls:` 注释挂载受管 HTTPS 证书 Secret。
-6. **排查只读根文件系统写入路径**：启用 `hardened` 的 `readOnlyRootFilesystem: true` 前，确认自有业务不存在向容器本地磁盘写入日志文件、上传临时文件或本地缓存的行为，统一写入已挂载 `emptyDir` 的 `/tmp` 目录或外部对象存储。
+6. **规划读写分离挂载与持久化**：`hardened` 默认以 `emptyDir` 挂载 `/tmp`、`/opt/app/tmp`、`/opt/app/logs` 与 `/opt/app/data`；如需跨 Pod 重建保留 GC 日志、OOM HeapDump 或本地数据，请在 [`./hardened/deployment.yaml`](./hardened/deployment.yaml) 注释处替换为 `persistentVolumeClaim`。
 7. **适配 `NetworkPolicy` 选择器与插件前置条件**：若集群 Ingress Controller 不在 `ingress-nginx` 命名空间，或监控组件不在 `monitoring` 命名空间，请调整 `networkpolicy.yaml` 的 `namespaceSelector`；使用 `HPA` 需确保集群已安装 `metrics-server`，使用 `NetworkPolicy` 需确保 CNI 插件（如 Cilium、Calico）已启用网络策略执行。

@@ -4,12 +4,12 @@ on:
   workflow_call:
     inputs:
       run_spring_boot:
-        description: 是否执行 Spring Boot 3 应用构建与容器门禁
+        description: 是否执行 Spring Boot 3 应用构建、基础镜像与容器门禁
         required: false
         type: boolean
         default: true
       run_vue3:
-        description: 是否执行 Vue 3 应用构建与容器门禁
+        description: 是否执行 Vue 3 应用构建、基础镜像与容器门禁
         required: false
         type: boolean
         default: true
@@ -57,7 +57,7 @@ jobs:
           git ls-files '*.sh' | xargs -r shellcheck
 
   spring-boot-gate:
-    name: Spring Boot 3 应用构建与容器门禁
+    name: Spring Boot 3 应用、基础镜像与容器门禁
     needs: repo-baseline
     if: ${{ !inputs.run_docs_only && inputs.run_spring_boot }}
     runs-on: ubuntu-24.04
@@ -80,6 +80,11 @@ jobs:
       - name: 配置 Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Hadolint 静态检查（OpenJDK 21 JRE 基础运行镜像）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: base-images/openjdk21-jre/Dockerfile
+
       - name: Hadolint 静态检查（quickstart Dockerfile）
         uses: hadolint/hadolint-action@v3.1.0
         with:
@@ -95,7 +100,7 @@ jobs:
         with:
           dockerfile: templates/spring-boot-jar/deploy/docker/hardened/Dockerfile
 
-      - name: 真实构建并实测三级 Docker 与 Compose 容器契约
+      - name: 构建基础运行镜像并实测三级 Docker 与 Compose 容器契约
         env:
           APP_VERSION: ${{ inputs.app_version }}
         run: bash scripts/verify-containers.sh --stack spring-boot-jar
@@ -103,10 +108,16 @@ jobs:
       - name: 安装 Trivy CLI
         uses: aquasecurity/setup-trivy@v0.3.1
 
-      - name: Trivy 镜像安全扫描（输出 HIGH/CRITICAL 全表并阻断可修复 CRITICAL）
+      - name: Trivy 镜像安全扫描（基础镜像与应用三级全表 + 阻断可修复 CRITICAL）
         run: |
+          base_img="ghcr.io/atengk/openjdk21-jre:21-bookworm"
+          echo "::group::Trivy 漏洞扫描报告（HIGH,CRITICAL） - ${base_img}"
+          trivy image --severity HIGH,CRITICAL "${base_img}" || true
+          echo "::endgroup::"
+          trivy image --ignorefile .trivyignore --ignore-unfixed --severity CRITICAL --exit-code 1 "${base_img}"
+
           for tier in quickstart production hardened; do
-            image="ghcr.io/atengk/deploy-templates/spring-boot-jar:${tier}"
+            image="ghcr.io/atengk/spring-boot-jar:${tier}"
             echo "::group::Trivy 漏洞扫描报告（HIGH,CRITICAL） - ${image}"
             trivy image --severity HIGH,CRITICAL "${image}" || true
             echo "::endgroup::"
@@ -114,7 +125,7 @@ jobs:
           done
 
   vue3-gate:
-    name: Vue 3 应用构建与容器门禁
+    name: Vue 3 应用、基础镜像与容器门禁
     needs: repo-baseline
     if: ${{ !inputs.run_docs_only && inputs.run_vue3 }}
     runs-on: ubuntu-24.04
@@ -147,6 +158,11 @@ jobs:
       - name: 配置 Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Hadolint 静态检查（Nginx Unprivileged 基础运行镜像）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: base-images/nginx-unprivileged/Dockerfile
+
       - name: Hadolint 静态检查（quickstart Dockerfile）
         uses: hadolint/hadolint-action@v3.1.0
         with:
@@ -162,7 +178,7 @@ jobs:
         with:
           dockerfile: templates/vue3-pnpm/deploy/docker/hardened/Dockerfile
 
-      - name: 真实构建并实测三级 Docker 与 Compose 容器契约
+      - name: 构建基础运行镜像并实测三级 Docker 与 Compose 容器契约
         env:
           APP_VERSION: ${{ inputs.vue_app_version || inputs.app_version }}
         run: bash scripts/verify-containers.sh --stack vue3-pnpm
@@ -170,10 +186,16 @@ jobs:
       - name: 安装 Trivy CLI
         uses: aquasecurity/setup-trivy@v0.3.1
 
-      - name: Trivy 镜像安全扫描（输出 HIGH/CRITICAL 全表并阻断可修复 CRITICAL）
+      - name: Trivy 镜像安全扫描（基础镜像与应用三级全表 + 阻断可修复 CRITICAL）
         run: |
+          base_img="ghcr.io/atengk/nginx-unprivileged:1.30-alpine"
+          echo "::group::Trivy 漏洞扫描报告（HIGH,CRITICAL） - ${base_img}"
+          trivy image --severity HIGH,CRITICAL "${base_img}" || true
+          echo "::endgroup::"
+          trivy image --ignorefile .trivyignore --ignore-unfixed --severity CRITICAL --exit-code 1 "${base_img}"
+
           for tier in quickstart production hardened; do
-            image="ghcr.io/atengk/deploy-templates/vue3-pnpm:${tier}"
+            image="ghcr.io/atengk/vue3-pnpm:${tier}"
             echo "::group::Trivy 漏洞扫描报告（HIGH,CRITICAL） - ${image}"
             trivy image --severity HIGH,CRITICAL "${image}" || true
             echo "::endgroup::"
@@ -181,7 +203,7 @@ jobs:
           done
 
   host-gate:
-    name: 宿主机（systemd 与 Nginx）门禁
+    name: 宿主机（systemd 托管、Shell 脚本托管与 Nginx）门禁
     needs: repo-baseline
     if: ${{ !inputs.run_docs_only && (inputs.run_spring_boot || inputs.run_vue3) }}
     runs-on: ubuntu-24.04
@@ -221,6 +243,8 @@ jobs:
           for conf in \
             templates/spring-boot-jar/deploy/systemd/production/nginx.conf \
             templates/spring-boot-jar/deploy/systemd/hardened/nginx.conf \
+            templates/spring-boot-jar/deploy/shell/production/nginx.conf \
+            templates/spring-boot-jar/deploy/shell/hardened/nginx.conf \
             templates/vue3-pnpm/deploy/systemd/quickstart/nginx.conf \
             templates/vue3-pnpm/deploy/systemd/production/nginx.conf \
             templates/vue3-pnpm/deploy/systemd/hardened/nginx.conf \
@@ -251,7 +275,7 @@ jobs:
           sudo nginx -t -c "${PWD}/templates/vue3-pnpm/deploy/docker/hardened/nginx.conf"
           echo "::endgroup::"
 
-      - name: 在隔离目录全链路演练宿主机发布、升级、回滚与健康检查
+      - name: 在隔离目录全链路演练宿主机 systemd 与 shell 托管发布、升级、回滚与健康检查
         run: |
           if [ "${{ inputs.run_spring_boot }}" = "true" ] && [ "${{ inputs.run_vue3 }}" = "true" ]; then
             bash scripts/verify-host.sh --stack all
@@ -306,7 +330,7 @@ jobs:
       - name: 检出仓库源码
         uses: actions/checkout@v4
 
-      - name: 校验 CI、可复用校验与发版流水线触发边界、权限及脚本语法
+      - name: 校验 CI、可复用校验与两阶段发版流水线触发边界、权限及脚本语法
         run: |
           if ! python3 -c "import yaml" >/dev/null 2>&1; then
             sudo apt-get update
@@ -344,9 +368,14 @@ jobs:
           assert isinstance(rel_on, dict) and list(rel_on.keys()) == ["push"], f"release.yml 非法触发器: {rel_on}"
           assert list(rel_on["push"].keys()) == ["tags"] and rel_on["push"]["tags"] == ["v*.*.*"], f"release.yml 非法 tags: {rel_on['push']}"
           assert rel_data.get("permissions") == {"contents": "read"}, f"release.yml 顶层权限异常: {rel_data.get('permissions')}"
-          assert rel_data["jobs"]["verify"]["uses"] == "./.github/workflows/verify.yml", "release.yml 未复用 verify.yml"
-          assert rel_data["jobs"]["publish-images"]["permissions"] == {"contents": "read", "packages": "write"}
-          assert rel_data["jobs"]["create-release"]["permissions"] == {"contents": "write"}
+          rel_jobs = rel_data["jobs"]
+          assert rel_jobs["verify"]["uses"] == "./.github/workflows/verify.yml", "release.yml 未复用 verify.yml"
+          assert rel_jobs["publish-base-images"]["needs"] == "verify"
+          assert rel_jobs["publish-base-images"]["permissions"] == {"contents": "read", "packages": "write"}
+          assert rel_jobs["publish-app-images"]["needs"] == "publish-base-images"
+          assert rel_jobs["publish-app-images"]["permissions"] == {"contents": "read", "packages": "write"}
+          assert set(rel_jobs["create-release"]["needs"]) == {"publish-base-images", "publish-app-images"}
+          assert rel_jobs["create-release"]["permissions"] == {"contents": "write"}
           assert ("write" + "-all") not in rel_text and ("docker " + "save") not in rel_text
 
           expr_re = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
@@ -357,7 +386,7 @@ jobs:
                           continue
                       script = expr_re.sub("GH_EXPR_VALUE", step["run"])
                       subprocess.run(["bash", "-n"], input=script.encode("utf-8"), check=True)
-          print("[PASS] ci.yml / verify.yml / release.yml 触发边界、权限与脚本语法校验通过")
+          print("[PASS] ci.yml / verify.yml / release.yml 两阶段触发边界、权限与脚本语法校验通过")
           PYEOF
 
       - name: 配置 JDK 21（Temurin）与 Maven 缓存
@@ -392,6 +421,7 @@ jobs:
             "spring-boot-jar-${DRYRUN_VER}.jar" \
             "vue3-pnpm-dist-${DRYRUN_VER}.tar.gz" \
             "spring-boot-jar-systemd-${DRYRUN_VER}.tar.gz" \
+            "spring-boot-jar-shell-${DRYRUN_VER}.tar.gz" \
             "vue3-pnpm-systemd-${DRYRUN_VER}.tar.gz" \
             "SHA256SUMS.txt"; do
             test -s "${DRYRUN_OUT}/${artifact}"
@@ -410,12 +440,12 @@ jobs:
           ! grep -Fq '@app.version@' <<< "${APP_YML}"
           grep -Fq "${DRYRUN_VER}" <<< "${APP_YML}"
 
-          mkdir -p "${DRYRUN_VERIFY}/vue-dist" "${DRYRUN_VERIFY}/sb-systemd" "${DRYRUN_VERIFY}/vue-systemd"
+          mkdir -p "${DRYRUN_VERIFY}/vue-dist" "${DRYRUN_VERIFY}/sb-systemd" "${DRYRUN_VERIFY}/sb-shell" "${DRYRUN_VERIFY}/vue-systemd"
           tar -xzf "${DRYRUN_OUT}/vue3-pnpm-dist-${DRYRUN_VER}.tar.gz" -C "${DRYRUN_VERIFY}/vue-dist"
           test -s "${DRYRUN_VERIFY}/vue-dist/dist/index.html"
           grep -rFq "${DRYRUN_VER}" "${DRYRUN_VERIFY}/vue-dist/dist/assets"
 
-          # 校验两栈宿主机即用部署归档结构完整（含 quickstart rollback.sh）
+          # 校验 Spring Boot systemd 与 shell 两套宿主机归档结构完整
           tar -xzf "${DRYRUN_OUT}/spring-boot-jar-systemd-${DRYRUN_VER}.tar.gz" -C "${DRYRUN_VERIFY}/sb-systemd"
           test -s "${DRYRUN_VERIFY}/sb-systemd/spring-boot-jar-systemd-${DRYRUN_VER}/README.md"
           test -s "${DRYRUN_VERIFY}/sb-systemd/spring-boot-jar-systemd-${DRYRUN_VER}/app.jar"
@@ -423,6 +453,14 @@ jobs:
           test -s "${DRYRUN_VERIFY}/sb-systemd/spring-boot-jar-systemd-${DRYRUN_VER}/deploy/systemd/quickstart/rollback.sh"
           test -s "${DRYRUN_VERIFY}/sb-systemd/spring-boot-jar-systemd-${DRYRUN_VER}/deploy/systemd/production/deploy.sh"
           test -s "${DRYRUN_VERIFY}/sb-systemd/spring-boot-jar-systemd-${DRYRUN_VER}/deploy/systemd/hardened/spring-boot-jar.service"
+
+          tar -xzf "${DRYRUN_OUT}/spring-boot-jar-shell-${DRYRUN_VER}.tar.gz" -C "${DRYRUN_VERIFY}/sb-shell"
+          test -s "${DRYRUN_VERIFY}/sb-shell/spring-boot-jar-shell-${DRYRUN_VER}/README.md"
+          test -s "${DRYRUN_VERIFY}/sb-shell/spring-boot-jar-shell-${DRYRUN_VER}/app.jar"
+          test -s "${DRYRUN_VERIFY}/sb-shell/spring-boot-jar-shell-${DRYRUN_VER}/deploy/shell/quickstart/app.sh"
+          test -s "${DRYRUN_VERIFY}/sb-shell/spring-boot-jar-shell-${DRYRUN_VER}/deploy/shell/production/deploy.sh"
+          test -s "${DRYRUN_VERIFY}/sb-shell/spring-boot-jar-shell-${DRYRUN_VER}/deploy/shell/hardened/rollback.sh"
+          test -s "${DRYRUN_VERIFY}/sb-shell/spring-boot-jar-shell-${DRYRUN_VER}/deploy/shell/hardened/nginx.conf"
 
           tar -xzf "${DRYRUN_OUT}/vue3-pnpm-systemd-${DRYRUN_VER}.tar.gz" -C "${DRYRUN_VERIFY}/vue-systemd"
           test -s "${DRYRUN_VERIFY}/vue-systemd/vue3-pnpm-systemd-${DRYRUN_VER}/README.md"

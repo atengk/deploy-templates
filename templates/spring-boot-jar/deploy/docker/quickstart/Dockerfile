@@ -9,8 +9,8 @@ ARG APP_VERSION=0.1.0-SNAPSHOT
 
 WORKDIR /build
 
-COPY pom.xml ./
-COPY src ./src
+COPY app/pom.xml ./
+COPY app/src ./src
 
 RUN set -eu; \
     if [ -n "${MAVEN_MIRROR_URL}" ]; then \

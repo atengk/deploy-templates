@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: vue3-pnpm
-          image: ghcr.io/atengk/deploy-templates/vue3-pnpm:quickstart
+          image: ghcr.io/atengk/vue3-pnpm:quickstart
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

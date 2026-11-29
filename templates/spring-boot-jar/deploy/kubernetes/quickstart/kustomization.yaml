@@ -10,7 +10,7 @@ resources:
 # 镜像坐标一行覆盖入口：默认指向 GHCR 快速级镜像
 # 迁移至自有仓库时，仅需修改下方 newName / newTag（或启用 digest 字段）
 images:
-  - name: ghcr.io/atengk/deploy-templates/spring-boot-jar
-    newName: ghcr.io/atengk/deploy-templates/spring-boot-jar
+  - name: ghcr.io/atengk/spring-boot-jar
+    newName: ghcr.io/atengk/spring-boot-jar
     newTag: quickstart
     # digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

@@ -1,4 +1,4 @@
-name: 标签触发发版流水线（Release）
+name: 标签触发两阶段发版流水线（Release）
 
 on:
   push:
@@ -24,8 +24,8 @@ jobs:
       app_version: ${{ github.ref_name }}
       vue_app_version: ${{ github.ref_name }}
 
-  publish-images:
-    name: 推送双架构 GHCR 镜像并生成 SBOM
+  publish-base-images:
+    name: 第一阶段：推送双架构基础运行镜像并生成 SBOM
     needs: verify
     runs-on: ubuntu-24.04
     permissions:
@@ -35,30 +35,14 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - stack: spring-boot-jar
-            tier: quickstart
-            context: templates/spring-boot-jar/app
-            dockerfile: templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile
-          - stack: spring-boot-jar
-            tier: production
-            context: templates/spring-boot-jar/app
-            dockerfile: templates/spring-boot-jar/deploy/docker/production/Dockerfile
-          - stack: spring-boot-jar
-            tier: hardened
-            context: templates/spring-boot-jar/app
-            dockerfile: templates/spring-boot-jar/deploy/docker/hardened/Dockerfile
-          - stack: vue3-pnpm
-            tier: quickstart
-            context: templates/vue3-pnpm
-            dockerfile: templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile
-          - stack: vue3-pnpm
-            tier: production
-            context: templates/vue3-pnpm
-            dockerfile: templates/vue3-pnpm/deploy/docker/production/Dockerfile
-          - stack: vue3-pnpm
-            tier: hardened
-            context: templates/vue3-pnpm
-            dockerfile: templates/vue3-pnpm/deploy/docker/hardened/Dockerfile
+          - name: openjdk21-jre
+            context: base-images/openjdk21-jre
+            dockerfile: base-images/openjdk21-jre/Dockerfile
+            rolling_tag: 21-bookworm
+          - name: nginx-unprivileged
+            context: base-images/nginx-unprivileged
+            dockerfile: base-images/nginx-unprivileged/Dockerfile
+            rolling_tag: 1.30-alpine
     steps:
       - name: 检出仓库源码
         uses: actions/checkout@v4
@@ -76,12 +60,184 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 计算 GHCR 镜像坐标与不可变/浮动标签
+      - name: 计算基础运行镜像坐标与标签
         id: meta
         run: |
           OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          REPO_NAME="$(basename "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          IMAGE_REPO="ghcr.io/${OWNER_LC}/${REPO_NAME}/${{ matrix.stack }}"
+          IMAGE_REPO="ghcr.io/${OWNER_LC}/${{ matrix.name }}"
+          TAG_NAME="${GITHUB_REF_NAME}"
+          SEMVER_VERSION="${TAG_NAME#v}"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          TAGS="${IMAGE_REPO}:${SEMVER_VERSION},${IMAGE_REPO}:${{ matrix.rolling_tag }},${IMAGE_REPO}:latest"
+
+          {
+            echo "image_repo=${IMAGE_REPO}"
+            echo "tag_name=${TAG_NAME}"
+            echo "semver_version=${SEMVER_VERSION}"
+            echo "rolling_tag=${{ matrix.rolling_tag }}"
+            echo "build_date=${BUILD_DATE}"
+            echo "tags=${TAGS}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: 跨编译构建并推送 linux/amd64 与 linux/arm64 基础运行镜像
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            IMAGE_VERSION=${{ steps.meta.outputs.semver_version }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+            VCS_REF=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.name }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha,scope=base-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=base-${{ matrix.name }}
+
+      - name: 提取并校验多架构基础镜像清单 Digest
+        run: |
+          DIGEST="${{ steps.build.outputs.digest }}"
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "[ERROR] 提取基础镜像 Digest 失败或格式非法：${DIGEST}" >&2
+            exit 1
+          fi
+
+          MANIFEST_RAW="$(docker buildx imagetools inspect --raw "${{ steps.meta.outputs.image_repo }}@${DIGEST}")"
+          grep -Fq '"amd64"' <<< "${MANIFEST_RAW}"
+          grep -Fq '"arm64"' <<< "${MANIFEST_RAW}"
+
+          mkdir -p "${RUNNER_TEMP}/base-image-meta"
+          cat > "${RUNNER_TEMP}/base-image-meta/${{ matrix.name }}.json" <<EOF
+          {
+            "name": "${{ matrix.name }}",
+            "image_repo": "${{ steps.meta.outputs.image_repo }}",
+            "immutable_tag": "${{ steps.meta.outputs.semver_version }}",
+            "rolling_tag": "${{ steps.meta.outputs.rolling_tag }}",
+            "digest": "${DIGEST}"
+          }
+          EOF
+
+      - name: 安装 Trivy CLI（生成基础运行镜像 SPDX SBOM）
+        uses: aquasecurity/setup-trivy@v0.3.1
+
+      - name: 为基础运行镜像生成 SPDX JSON 格式 SBOM
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/sbom"
+          SBOM_FILE="${RUNNER_TEMP}/sbom/${{ matrix.name }}-${{ github.ref_name }}.spdx.json"
+          trivy image \
+            --format spdx-json \
+            --output "${SBOM_FILE}" \
+            "${{ steps.meta.outputs.image_repo }}@${{ steps.build.outputs.digest }}"
+          test -s "${SBOM_FILE}"
+          python3 -c 'import json, sys; data = json.load(open(sys.argv[1], encoding="utf-8")); assert "spdxVersion" in data, "SBOM 缺少 spdxVersion"' "${SBOM_FILE}"
+
+      - name: 上传基础运行镜像元数据切片
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-image-meta-${{ matrix.name }}
+          path: ${{ runner.temp }}/base-image-meta/${{ matrix.name }}.json
+          if-no-files-found: error
+
+      - name: 上传基础运行镜像 SPDX SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-base-${{ matrix.name }}
+          path: ${{ runner.temp }}/sbom/${{ matrix.name }}-${{ github.ref_name }}.spdx.json
+          if-no-files-found: error
+
+  publish-app-images:
+    name: 第二阶段：基于不可变底座推送双架构应用镜像
+    needs: publish-base-images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - stack: spring-boot-jar
+            tier: quickstart
+            context: templates/spring-boot-jar
+            dockerfile: templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile
+          - stack: spring-boot-jar
+            tier: production
+            context: templates/spring-boot-jar
+            dockerfile: templates/spring-boot-jar/deploy/docker/production/Dockerfile
+          - stack: spring-boot-jar
+            tier: hardened
+            context: templates/spring-boot-jar
+            dockerfile: templates/spring-boot-jar/deploy/docker/hardened/Dockerfile
+          - stack: vue3-pnpm
+            tier: quickstart
+            context: templates/vue3-pnpm
+            dockerfile: templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile
+          - stack: vue3-pnpm
+            tier: production
+            context: templates/vue3-pnpm
+            dockerfile: templates/vue3-pnpm/deploy/docker/production/Dockerfile
+          - stack: vue3-pnpm
+            tier: hardened
+            context: templates/vue3-pnpm
+            dockerfile: templates/vue3-pnpm/deploy/docker/hardened/Dockerfile
+    steps:
+      - name: 检出仓库源码
+        uses: actions/checkout@v4
+
+      - name: 下载第一阶段基础运行镜像元数据
+        uses: actions/download-artifact@v4
+        with:
+          pattern: base-image-meta-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/base-meta
+
+      - name: 解析不可变基础运行镜像 Digest 引用
+        id: base_refs
+        run: |
+          python3 - <<'PYEOF'
+          import json
+          import os
+
+          meta_dir = os.path.join(os.environ["RUNNER_TEMP"], "base-meta")
+          with open(os.path.join(meta_dir, "openjdk21-jre.json"), encoding="utf-8") as fh:
+              jre = json.load(fh)
+          with open(os.path.join(meta_dir, "nginx-unprivileged.json"), encoding="utf-8") as fh:
+              ngx = json.load(fh)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"jre_ref={jre['image_repo']}@{jre['digest']}\n")
+              out.write(f"nginx_ref={ngx['image_repo']}@{ngx['digest']}\n")
+          PYEOF
+
+      - name: 配置 QEMU 跨架构模拟
+        uses: docker/setup-qemu-action@v3
+
+      - name: 配置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 使用内置仓库令牌登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 计算两级 GHCR 应用镜像坐标与不可变/浮动标签
+        id: meta
+        run: |
+          OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_REPO="ghcr.io/${OWNER_LC}/${{ matrix.stack }}"
           TAG_NAME="${GITHUB_REF_NAME}"
           SEMVER_VERSION="${TAG_NAME#v}"
           IMMUTABLE_TAG="${SEMVER_VERSION}-${{ matrix.tier }}"
@@ -101,7 +257,7 @@ jobs:
             echo "tags=${TAGS}"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: 跨编译构建并推送 linux/amd64 与 linux/arm64 双架构镜像
+      - name: 跨编译构建并推送 linux/amd64 与 linux/arm64 双架构应用镜像
         id: build
         uses: docker/build-push-action@v6
         with:
@@ -113,6 +269,8 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             APP_VERSION=${{ github.ref_name }}
+            BASE_JRE_IMAGE=${{ steps.base_refs.outputs.jre_ref }}
+            BASE_NGINX_IMAGE=${{ steps.base_refs.outputs.nginx_ref }}
           labels: |
             org.opencontainers.image.title=${{ matrix.stack }}-${{ matrix.tier }}
             org.opencontainers.image.version=${{ github.ref_name }}
@@ -171,7 +329,7 @@ jobs:
           test -s "${SBOM_FILE}"
           python3 -c 'import json, sys; data = json.load(open(sys.argv[1], encoding="utf-8")); assert "spdxVersion" in data, "SBOM 缺少 spdxVersion"' "${SBOM_FILE}"
 
-      - name: 上传镜像元数据切片
+      - name: 上传应用镜像元数据切片
         uses: actions/upload-artifact@v4
         with:
           name: image-meta-${{ matrix.stack }}-${{ matrix.tier }}
@@ -187,8 +345,10 @@ jobs:
           if-no-files-found: error
 
   create-release:
-    name: 打包发版产物并创建 GitHub Release
-    needs: publish-images
+    name: 打包全量离线产物并创建 GitHub Release
+    needs:
+      - publish-base-images
+      - publish-app-images
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -220,12 +380,14 @@ jobs:
         with:
           path: ${{ runner.temp }}/downloaded-artifacts
 
-      - name: 构建发版产物、合流 SBOM 并生成校验清单
+      - name: 构建发版产物、合流全部 4 份 SBOM 并生成校验清单
         run: |
           TAG_NAME="${GITHUB_REF_NAME}"
           RELEASE_DIR="${RUNNER_TEMP}/release-artifacts"
           mkdir -p "${RELEASE_DIR}"
 
+          cp "${RUNNER_TEMP}/downloaded-artifacts/sbom-base-openjdk21-jre/openjdk21-jre-${TAG_NAME}.spdx.json" "${RELEASE_DIR}/"
+          cp "${RUNNER_TEMP}/downloaded-artifacts/sbom-base-nginx-unprivileged/nginx-unprivileged-${TAG_NAME}.spdx.json" "${RELEASE_DIR}/"
           cp "${RUNNER_TEMP}/downloaded-artifacts/sbom-spring-boot-jar/spring-boot-jar-${TAG_NAME}-hardened.spdx.json" "${RELEASE_DIR}/"
           cp "${RUNNER_TEMP}/downloaded-artifacts/sbom-vue3-pnpm/vue3-pnpm-${TAG_NAME}-hardened.spdx.json" "${RELEASE_DIR}/"
 
@@ -239,7 +401,10 @@ jobs:
             "spring-boot-jar-${TAG_NAME}.jar"
             "vue3-pnpm-dist-${TAG_NAME}.tar.gz"
             "spring-boot-jar-systemd-${TAG_NAME}.tar.gz"
+            "spring-boot-jar-shell-${TAG_NAME}.tar.gz"
             "vue3-pnpm-systemd-${TAG_NAME}.tar.gz"
+            "openjdk21-jre-${TAG_NAME}.spdx.json"
+            "nginx-unprivileged-${TAG_NAME}.spdx.json"
             "spring-boot-jar-${TAG_NAME}-hardened.spdx.json"
             "vue3-pnpm-${TAG_NAME}-hardened.spdx.json"
             "SHA256SUMS.txt"
@@ -254,7 +419,7 @@ jobs:
           ! grep -q '/' "${RELEASE_DIR}/SHA256SUMS.txt"
           (cd "${RELEASE_DIR}" && sha256sum -c SHA256SUMS.txt)
 
-      - name: 生成中文 Release Notes（含 6 个 GHCR 镜像坐标与 Digest）
+      - name: 生成中文 Release Notes（含 2 个基础镜像 + 6 个应用镜像 Digest）
         env:
           TAG_NAME: ${{ github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
@@ -271,7 +436,14 @@ jobs:
           meta_root = os.environ["META_ROOT"]
           notes_file = os.environ["NOTES_FILE"]
 
-          order = [
+          base_records = {}
+          for path in glob.glob(os.path.join(meta_root, "base-image-meta-*", "*.json")):
+              with open(path, encoding="utf-8") as fh:
+                  item = json.load(fh)
+                  base_records[item["name"]] = item
+          assert len(base_records) == 2, f"基础镜像元数据数量异常：{len(base_records)}"
+
+          app_order = [
               ("spring-boot-jar", "quickstart"),
               ("spring-boot-jar", "production"),
               ("spring-boot-jar", "hardened"),
@@ -279,14 +451,12 @@ jobs:
               ("vue3-pnpm", "production"),
               ("vue3-pnpm", "hardened"),
           ]
-
-          records = {}
+          app_records = {}
           for path in glob.glob(os.path.join(meta_root, "image-meta-*", "*.json")):
               with open(path, encoding="utf-8") as fh:
                   item = json.load(fh)
-                  records[(item["stack"], item["tier"])] = item
-
-          assert len(records) == 6, f"镜像元数据数量异常：{len(records)}"
+                  app_records[(item["stack"], item["tier"])] = item
+          assert len(app_records) == 6, f"应用镜像元数据数量异常：{len(app_records)}"
 
           lines = [
               f"## {tag_name} 正式发版说明",
@@ -295,14 +465,28 @@ jobs:
               f"- **构建提交**：`{commit_sha}`",
               "- **架构支持**：`linux/amd64`、`linux/arm64`",
               "",
-              "## GHCR 多架构容器镜像清单",
+              "## GHCR 基础运行镜像清单（两级坐标）",
+              "",
+              "| 基础运行镜像 | 不可变镜像坐标 | 滚动与浮动标签 | 多架构清单 Digest |",
+              "| :--- | :--- | :--- | :--- |",
+          ]
+
+          for base_name in ("openjdk21-jre", "nginx-unprivileged"):
+              b = base_records[base_name]
+              lines.append(
+                  f"| `{base_name}` | `{b['image_repo']}:{b['immutable_tag']}` | `:{b['rolling_tag']}`、`:latest` | `{b['digest']}` |"
+              )
+
+          lines.extend([
+              "",
+              "## GHCR 应用参考镜像清单",
               "",
               "| 技术栈 | 交付等级 | 不可变镜像坐标 | 浮动标签 | 多架构清单 Digest |",
               "| :--- | :--- | :--- | :--- | :--- |",
-          ]
+          ])
 
-          for key in order:
-              item = records[key]
+          for key in app_order:
+              item = app_records[key]
               immutable_ref = f"{item['image_repo']}:{item['immutable_tag']}"
               float_tags = f"`:{item['float_tag']}`"
               if item.get("has_latest"):
@@ -311,8 +495,8 @@ jobs:
                   f"| `{item['stack']}` | `{item['tier']}` | `{immutable_ref}` | {float_tags} | `{item['digest']}` |"
               )
 
-          sb_hardened = records[("spring-boot-jar", "hardened")]
-          vue_hardened = records[("vue3-pnpm", "hardened")]
+          sb_hardened = app_records[("spring-boot-jar", "hardened")]
+          vue_hardened = app_records[("vue3-pnpm", "hardened")]
 
           lines.extend([
               "",
@@ -325,17 +509,20 @@ jobs:
               "",
               "## 离线发版产物清单",
               "",
-              "本 Release 仅上传离线应用产物、宿主机即用部署归档、SBOM 与校验清单（不包含容器镜像归档）：",
+              "本 Release 仅上传离线应用产物、`systemd` / `shell` 宿主机部署归档、SBOM 与校验清单（不包含容器镜像归档）：",
               "",
               "| 附件名称 | 说明 |",
               "| :--- | :--- |",
               f"| `spring-boot-jar-{tag_name}.jar` | 已注入版本 `{tag_name}` 的 Spring Boot 3 可执行 Jar |",
               f"| `vue3-pnpm-dist-{tag_name}.tar.gz` | 已注入版本 `{tag_name}` 的 Vue 3 纯静态编译产物（`dist/`） |",
-              f"| `spring-boot-jar-systemd-{tag_name}.tar.gz` | Spring Boot 3 宿主机即用部署归档（含 `app.jar`、文档与三级 `systemd` 脚本/配置） |",
-              f"| `vue3-pnpm-systemd-{tag_name}.tar.gz` | Vue 3 宿主机即用部署归档（含 `dist/`、文档与三级 Nginx/原子发布回滚脚本） |",
+              f"| `spring-boot-jar-systemd-{tag_name}.tar.gz` | Spring Boot 3 `systemd` 托管部署归档（含 `app.jar`、文档与三级配置脚本） |",
+              f"| `spring-boot-jar-shell-{tag_name}.tar.gz` | Spring Boot 3 Shell 脚本托管归档（免 root 单根目录、含 `app.jar` 与三级 `app.sh` / 发布回滚脚本） |",
+              f"| `vue3-pnpm-systemd-{tag_name}.tar.gz` | Vue 3 `systemd` 托管部署归档（含 `dist/`、文档与三级 Nginx / 原子发布回滚脚本） |",
+              f"| `openjdk21-jre-{tag_name}.spdx.json` | OpenJDK 21 JRE 基础运行镜像 SPDX JSON 软件物料清单（SBOM） |",
+              f"| `nginx-unprivileged-{tag_name}.spdx.json` | Nginx Unprivileged 基础运行镜像 SPDX JSON 软件物料清单（SBOM） |",
               f"| `spring-boot-jar-{tag_name}-hardened.spdx.json` | Spring Boot 3 企业加固级镜像 SPDX JSON 软件物料清单（SBOM） |",
               f"| `vue3-pnpm-{tag_name}-hardened.spdx.json` | Vue 3 企业加固级镜像 SPDX JSON 软件物料清单（SBOM） |",
-              "| `SHA256SUMS.txt` | 覆盖上述全部 6 个附件的 SHA-256 校验和清单 |",
+              "| `SHA256SUMS.txt` | 覆盖上述全部 9 个附件的 SHA-256 校验和清单 |",
               "",
               "### 完整性校验命令",
               "",
@@ -349,7 +536,7 @@ jobs:
               fh.write("\n".join(lines))
           PYEOF
 
-      - name: 发布 GitHub Release 并上传发版产物
+      - name: 发布 GitHub Release 并上传全量发版产物
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -363,7 +550,10 @@ jobs:
             "${RELEASE_DIR}/spring-boot-jar-${TAG_NAME}.jar" \
             "${RELEASE_DIR}/vue3-pnpm-dist-${TAG_NAME}.tar.gz" \
             "${RELEASE_DIR}/spring-boot-jar-systemd-${TAG_NAME}.tar.gz" \
+            "${RELEASE_DIR}/spring-boot-jar-shell-${TAG_NAME}.tar.gz" \
             "${RELEASE_DIR}/vue3-pnpm-systemd-${TAG_NAME}.tar.gz" \
+            "${RELEASE_DIR}/openjdk21-jre-${TAG_NAME}.spdx.json" \
+            "${RELEASE_DIR}/nginx-unprivileged-${TAG_NAME}.spdx.json" \
             "${RELEASE_DIR}/spring-boot-jar-${TAG_NAME}-hardened.spdx.json" \
             "${RELEASE_DIR}/vue3-pnpm-${TAG_NAME}-hardened.spdx.json" \
             "${RELEASE_DIR}/SHA256SUMS.txt"

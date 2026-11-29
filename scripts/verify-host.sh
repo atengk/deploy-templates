@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 在无 root、无 systemd 与无 nginx 的隔离临时目录中全链路黑盒演练两栈三级宿主机发布、升级、回滚与健康检查。
+# 在无 root、无 systemd 与无 nginx 的隔离临时目录中全链路黑盒演练两栈三级 systemd 托管及后端 shell 托管全生命周期。
 #
 # @author Ateng
-# @since 2026-11-27
+# @since 2026-11-28
 
 set -euo pipefail
 
@@ -15,6 +15,7 @@ source "${SCRIPT_DIR}/lib/common.sh"
 
 TARGET_STACK="all"
 WORK_TMP=""
+TRACKED_PIDS=()
 
 usage() {
   cat <<'EOF'
@@ -26,7 +27,27 @@ EOF
 }
 
 cleanup() {
+  local pid=""
+  for pid in "${TRACKED_PIDS[@]+"${TRACKED_PIDS[@]}"}"; do
+    if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+      kill -TERM "${pid}" 2>/dev/null || true
+      kill -KILL "${pid}" 2>/dev/null || true
+    fi
+  done
+
   if [[ -n "${WORK_TMP}" && -d "${WORK_TMP}" ]]; then
+    local pid_file=""
+    local file_pid=""
+    while IFS= read -r pid_file; do
+      [[ -f "${pid_file}" ]] || continue
+      IFS= read -r file_pid < "${pid_file}" || true
+      file_pid="${file_pid%$'\r'}"
+      if [[ "${file_pid}" =~ ^[0-9]+$ ]] && kill -0 "${file_pid}" 2>/dev/null; then
+        kill -TERM "${file_pid}" 2>/dev/null || true
+        kill -KILL "${file_pid}" 2>/dev/null || true
+      fi
+    done < <(find "${WORK_TMP}" -type f -name 'app.pid' 2>/dev/null || true)
+
     chmod -R u+rwX "${WORK_TMP}" 2>/dev/null || true
     rm -rf "${WORK_TMP}"
   fi
@@ -63,12 +84,17 @@ case "${TARGET_STACK}" in
     ;;
 esac
 
-prepare_symlink_capability() {
+is_windows_env() {
   case "$(uname -s 2>/dev/null || printf 'unknown')" in
-    MINGW*|MSYS*|CYGWIN*)
-      export MSYS="${MSYS:-winsymlinks:nativestrict}"
-      ;;
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
   esac
+}
+
+prepare_symlink_capability() {
+  if is_windows_env; then
+    export MSYS="${MSYS:-winsymlinks:nativestrict}"
+  fi
 
   local probe_dir="${WORK_TMP}/symlink-probe"
   mkdir -p "${probe_dir}/target"
@@ -105,6 +131,52 @@ set -euo pipefail
 if [[ -n "${MOCK_ACTION_LOG:-}" ]]; then
   printf 'nginx-reload\n' >> "${MOCK_ACTION_LOG}"
 fi
+EOF
+
+  cat > "${bin_dir}/java" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -n "${MOCK_JAVA_LOG:-}" ]]; then
+  printf '%s\n' "$*" >> "${MOCK_JAVA_LOG}"
+fi
+
+if command -v perl >/dev/null 2>&1; then
+  # 通过 exec perl 重注册 SIGQUIT/SIGTERM（与真实 JVM 相同，不受后台 & 默认忽略 SIGQUIT 限制），并将原始参数保留在命令行供 /proc/pid/cmdline 核验
+  exec perl -e '
+    my $sig_log = $ENV{MOCK_JAVA_SIGNAL_LOG} // "";
+    $SIG{TERM} = sub {
+      if ($sig_log ne "" && open my $fh, ">>", $sig_log) {
+        print $fh "received-SIGTERM\n";
+        close $fh;
+      }
+      exit 143;
+    };
+    $SIG{QUIT} = sub {
+      if ($sig_log ne "" && open my $fh, ">>", $sig_log) {
+        print $fh "received-SIGQUIT\n";
+        close $fh;
+      }
+    };
+    while (1) {
+      select(undef, undef, undef, 0.2);
+    }
+  ' -- "$*"
+fi
+
+on_term() {
+  if [[ -n "${MOCK_JAVA_SIGNAL_LOG:-}" ]]; then
+    printf 'received-SIGTERM\n' >> "${MOCK_JAVA_SIGNAL_LOG}"
+  fi
+  exit 143
+}
+
+trap on_term TERM
+
+while true; do
+  sleep 1 &
+  wait "$!" || true
+done
 EOF
 
   cat > "${bin_dir}/curl" <<'EOF'
@@ -171,7 +243,7 @@ fi
 printf 'ok\n'
 EOF
 
-  chmod +x "${bin_dir}/systemctl" "${bin_dir}/nginx-test" "${bin_dir}/nginx-reload" "${bin_dir}/curl"
+  chmod +x "${bin_dir}/systemctl" "${bin_dir}/nginx-test" "${bin_dir}/nginx-reload" "${bin_dir}/java" "${bin_dir}/curl"
 }
 
 assert_symlink_version() {
@@ -235,7 +307,7 @@ assert_vue3_config_js() {
 verify_spring_boot_host_tier() {
   local tier="$1"
   local systemd_dir="${REPO_ROOT}/templates/spring-boot-jar/deploy/systemd/${tier}"
-  local tier_work="${WORK_TMP}/sb-${tier}"
+  local tier_work="${WORK_TMP}/sb-systemd-${tier}"
   local deploy_root="${tier_work}/opt/spring-boot-jar"
   local env_file="${tier_work}/etc/app.env"
   local artifacts_dir="${tier_work}/artifacts"
@@ -264,6 +336,8 @@ verify_spring_boot_host_tier() {
     printf 'SERVER_PORT=18080\nMANAGEMENT_SERVER_PORT=18081\nAPP_ENV=%s\n' "${tier}" > "${env_file}"
   fi
   chmod 0640 "${env_file}"
+
+  unset APP_HOME DEPLOY_ROOT APP_JAR SERVER_PORT MANAGEMENT_SERVER_PORT APP_ENV || true
 
   export DEPLOY_ROOT="${deploy_root}"
   export ENV_FILE="${env_file}"
@@ -298,14 +372,14 @@ verify_spring_boot_host_tier() {
 
   # 3. 验证防重复覆盖同版本保护
   if bash "${systemd_dir}/deploy.sh" "${jar_v2}" "v1.1.0" >/dev/null 2>&1; then
-    log_error "Spring Boot ${tier} 未阻断重复发布同版本 v1.1.0"
+    log_error "Spring Boot systemd ${tier} 未阻断重复发布同版本 v1.1.0"
     return 1
   fi
 
   # 4. 健康检查脚本独立正反例实测
   bash "${systemd_dir}/healthcheck.sh" >/dev/null
   if MOCK_CURL_MODE="fail" bash "${systemd_dir}/healthcheck.sh" >/dev/null 2>&1; then
-    log_error "Spring Boot ${tier} healthcheck.sh 在异常响应时未返回非零退出码"
+    log_error "Spring Boot systemd ${tier} healthcheck.sh 在异常响应时未返回非零退出码"
     return 1
   fi
 
@@ -326,7 +400,216 @@ verify_spring_boot_host_tier() {
   assert_symlink_version "${deploy_root}/current" "v1.1.0"
   cmp -s "${deploy_root}/current/app.jar" "${jar_v2}"
 
-  log_pass "Spring Boot 3 宿主机全链路演练通过 [${tier}]"
+  log_pass "Spring Boot 3 systemd 托管全链路演练通过 [${tier}]"
+}
+
+verify_spring_boot_shell_tier() {
+  local tier="$1"
+  local shell_dir="${REPO_ROOT}/templates/spring-boot-jar/deploy/shell/${tier}"
+  local tier_work="${WORK_TMP}/sb-shell-${tier}"
+  local app_home="${tier_work}/app-home"
+  local env_file="${app_home}/config/app.env"
+  local artifacts_dir="${tier_work}/artifacts"
+  local java_log="${tier_work}/java.log"
+  local signal_log="${tier_work}/signal.log"
+  local curl_log="${tier_work}/curl.log"
+  local bin_dir="${WORK_TMP}/mock-bin"
+
+  mkdir -p "${app_home}/config" "${artifacts_dir}"
+
+  local real_jar="${REPO_ROOT}/templates/spring-boot-jar/app/target/app.jar"
+  local jar_v1="${artifacts_dir}/app-v1.0.0.jar"
+  local jar_v2="${artifacts_dir}/app-v1.1.0.jar"
+  local jar_v3="${artifacts_dir}/app-v1.2.0.jar"
+  local jar_bad="${artifacts_dir}/app-v1.2.0-bad.jar"
+
+  if [[ -f "${real_jar}" && -s "${real_jar}" ]]; then
+    cp -f "${real_jar}" "${jar_v1}"
+  else
+    printf 'spring-boot-shell-v1.0.0\n' > "${jar_v1}"
+  fi
+  printf 'spring-boot-shell-v1.1.0\n' > "${jar_v2}"
+  printf 'spring-boot-shell-v1.2.0\n' > "${jar_v3}"
+  printf 'spring-boot-shell-v1.2.0-bad\n' > "${jar_bad}"
+
+  unset APP_HOME DEPLOY_ROOT APP_JAR SERVER_PORT MANAGEMENT_SERVER_PORT APP_ENV \
+    JAVA_OPTS JAVA_AGENT_OPTS APP_OPTS DEBUG_ENABLED || true
+
+  export APP_HOME="${app_home}"
+  export ENV_FILE="${env_file}"
+  export JAVA_CMD="${bin_dir}/java"
+  export CURL_CMD="${bin_dir}/curl"
+  export STOP_TIMEOUT="5"
+  export HEALTHCHECK_RETRIES="1"
+  export HEALTHCHECK_INTERVAL="1"
+  export RUN_HEALTHCHECK="true"
+  export MOCK_JAVA_LOG="${java_log}"
+  export MOCK_JAVA_SIGNAL_LOG="${signal_log}"
+  export MOCK_CURL_LOG="${curl_log}"
+  export MOCK_CURL_MODE="ok"
+
+  if [[ "${tier}" == "quickstart" ]]; then
+    cat > "${env_file}" <<'EOF'
+SERVER_PORT=18090
+JAVA_OPTS="-Xms64m -Xmx128m"
+APP_ENV=quickstart
+EOF
+    cp -f "${jar_v1}" "${app_home}/app.jar"
+
+    bash "${shell_dir}/app.sh" start >/dev/null
+    local pid1=""
+    IFS= read -r pid1 < "${app_home}/run/app.pid"
+    TRACKED_PIDS+=("${pid1}")
+    bash "${shell_dir}/app.sh" status >/dev/null
+
+    # 重复启动应幂等跳过且维持原 PID
+    bash "${shell_dir}/app.sh" start >/dev/null
+    local pid2=""
+    IFS= read -r pid2 < "${app_home}/run/app.pid"
+    if [[ "${pid1}" != "${pid2}" ]]; then
+      log_error "Shell quickstart 重复 start 改变了进程 PID（${pid1} -> ${pid2}）"
+      return 1
+    fi
+
+    bash "${shell_dir}/healthcheck.sh" >/dev/null
+    grep -Fq 'http://127.0.0.1:18090/actuator/health' "${curl_log}"
+    if MOCK_CURL_MODE="fail" bash "${shell_dir}/healthcheck.sh" >/dev/null 2>&1; then
+      log_error "Shell quickstart healthcheck.sh 失败时未退出非零"
+      return 1
+    fi
+
+    bash "${shell_dir}/app.sh" stop >/dev/null
+    grep -Fq 'received-SIGTERM' "${signal_log}"
+    if bash "${shell_dir}/app.sh" status >/dev/null 2>&1; then
+      log_error "Shell quickstart stop 后 status 仍返回运行中"
+      return 1
+    fi
+
+    log_pass "Spring Boot 3 Shell 脚本托管全链路演练通过 [${tier}]"
+    return 0
+  fi
+
+  cat > "${env_file}" <<EOF
+SERVER_PORT=18090
+MANAGEMENT_SERVER_PORT=18091
+APP_ENV=${tier}
+JAVA_AGENT_OPTS="-javaagent:/opt/agent/mock.jar"
+JAVA_OPTS="-Xmx256m"
+APP_OPTS="--app.probe.secret=SUPER_SECRET_123"
+GC_LOG_ENABLED=true
+OOM_DUMP_ENABLED=true
+DEBUG_ENABLED=true
+EOF
+  chmod 0600 "${env_file}"
+
+  # 非 Windows 环境验证 hardened 严拒 other 可读的 ENV_FILE（例如 0644）
+  if [[ "${tier}" == "hardened" ]] && ! is_windows_env; then
+    chmod 0644 "${env_file}"
+    if bash "${shell_dir}/deploy.sh" "${jar_v1}" "v1.0.0" >/dev/null 2>&1; then
+      log_error "Shell hardened 未拒绝权限过于宽松的 env 文件（0644）"
+      return 1
+    fi
+    chmod 0600 "${env_file}"
+  fi
+
+  # 1. 首次发布 v1.0.0 并校验 4 层参数、日志脱敏与线程抓栈
+  local deploy_out=""
+  deploy_out="$(bash "${shell_dir}/deploy.sh" "${jar_v1}" "v1.0.0")"
+  assert_symlink_version "${app_home}/current" "v1.0.0"
+  cmp -s "${app_home}/current/app.jar" "${jar_v1}"
+  bash "${shell_dir}/app.sh" status >/dev/null
+
+  local running_pid=""
+  IFS= read -r running_pid < "${app_home}/run/app.pid"
+  TRACKED_PIDS+=("${running_pid}")
+
+  grep -Fq -- '-XX:+UseG1GC' "${java_log}"
+  grep -Fq -- '-javaagent:/opt/agent/mock.jar' "${java_log}"
+  grep -Fq -- '-Xmx256m' "${java_log}"
+  grep -Fq -- '-Xlog:gc*' "${java_log}"
+  grep -Fq -- '-XX:+HeapDumpOnOutOfMemoryError' "${java_log}"
+  grep -Fq 'http://127.0.0.1:18091/actuator/health/readiness' "${curl_log}"
+
+  if [[ "${tier}" == "hardened" ]]; then
+    if grep -Fq 'agentlib:jdwp' "${java_log}"; then
+      log_error "Shell hardened 意外装配了 JDWP 远程调试参数"
+      return 1
+    fi
+    if ! grep -Fq '[INFO] java' <<< "${deploy_out}"; then
+      log_error "Shell hardened 输出缺少启动参数回显"
+      return 1
+    fi
+    if grep -Fq 'SUPER_SECRET_123' <<< "${deploy_out}"; then
+      log_error "Shell hardened 启动回显未脱敏敏感参数"
+      return 1
+    fi
+  else
+    grep -Fq 'agentlib:jdwp' "${java_log}"
+  fi
+
+  bash "${shell_dir}/app.sh" dump >/dev/null
+  sleep 0.2 2>/dev/null || sleep 1
+  grep -Fq 'received-SIGQUIT' "${signal_log}"
+  bash "${shell_dir}/app.sh" status >/dev/null
+
+  # 2. 二次升级 v1.1.0 与重复发布拦截
+  bash "${shell_dir}/deploy.sh" "${jar_v2}" "v1.1.0" >/dev/null
+  assert_symlink_version "${app_home}/current" "v1.1.0"
+  cmp -s "${app_home}/current/app.jar" "${jar_v2}"
+  IFS= read -r running_pid < "${app_home}/run/app.pid"
+  TRACKED_PIDS+=("${running_pid}")
+
+  if bash "${shell_dir}/deploy.sh" "${jar_v2}" "v1.1.0" >/dev/null 2>&1; then
+    log_error "Shell ${tier} 未阻断重复发布同版本 v1.1.0"
+    return 1
+  fi
+
+  # 3. 回滚与指定版本回滚
+  local list_out=""
+  list_out="$(bash "${shell_dir}/rollback.sh" --list)"
+  grep -Fq '* v1.1.0 (current)' <<< "${list_out}"
+  grep -Fq 'v1.0.0' <<< "${list_out}"
+
+  bash "${shell_dir}/rollback.sh" >/dev/null
+  assert_symlink_version "${app_home}/current" "v1.0.0"
+  cmp -s "${app_home}/current/app.jar" "${jar_v1}"
+  IFS= read -r running_pid < "${app_home}/run/app.pid"
+  TRACKED_PIDS+=("${running_pid}")
+
+  bash "${shell_dir}/deploy.sh" "${jar_v3}" "v1.2.0" >/dev/null
+  assert_symlink_version "${app_home}/current" "v1.2.0"
+  IFS= read -r running_pid < "${app_home}/run/app.pid"
+  TRACKED_PIDS+=("${running_pid}")
+
+  bash "${shell_dir}/rollback.sh" "v1.1.0" >/dev/null
+  assert_symlink_version "${app_home}/current" "v1.1.0"
+  cmp -s "${app_home}/current/app.jar" "${jar_v2}"
+  IFS= read -r running_pid < "${app_home}/run/app.pid"
+  TRACKED_PIDS+=("${running_pid}")
+
+  # 4. hardened 专属：探针失败自动回滚与审计日志校验
+  if [[ "${tier}" == "hardened" ]]; then
+    if MOCK_CURL_MODE="fail" bash "${shell_dir}/deploy.sh" "${jar_bad}" "v1.2.0-bad" >/dev/null 2>&1; then
+      log_error "Shell hardened 健康检查失败时未退出非零"
+      return 1
+    fi
+    assert_symlink_version "${app_home}/current" "v1.1.0"
+    cmp -s "${app_home}/current/app.jar" "${jar_v2}"
+    grep -Fq 'auto-rollback | v1.2.0-bad->v1.1.0' "${app_home}/deploy-history.log"
+    IFS= read -r running_pid < "${app_home}/run/app.pid"
+    TRACKED_PIDS+=("${running_pid}")
+    bash "${shell_dir}/app.sh" status >/dev/null
+  fi
+
+  # 5. 优雅停止并清理后台测试桩进程
+  bash "${shell_dir}/app.sh" stop >/dev/null
+  grep -Fq 'received-SIGTERM' "${signal_log}"
+  if bash "${shell_dir}/app.sh" status >/dev/null 2>&1; then
+    log_error "Shell ${tier} stop 后进程仍存活"
+    return 1
+  fi
+
+  log_pass "Spring Boot 3 Shell 脚本托管全链路演练通过 [${tier}]"
 }
 
 verify_vue3_host_tier() {
@@ -466,7 +749,7 @@ EOF
     grep -Fq 'auto-rollback | v1.2.0-bad->v1.1.0' "${deploy_root}/deploy-history.log"
   fi
 
-  log_pass "Vue 3 宿主机全链路演练通过 [${tier}]"
+  log_pass "Vue 3 systemd 托管全链路演练通过 [${tier}]"
 }
 
 main() {
@@ -478,6 +761,7 @@ main() {
   if [[ "${TARGET_STACK}" == "spring-boot-jar" || "${TARGET_STACK}" == "all" ]]; then
     for tier in quickstart production hardened; do
       verify_spring_boot_host_tier "${tier}"
+      verify_spring_boot_shell_tier "${tier}"
     done
   fi
 
@@ -487,7 +771,7 @@ main() {
     done
   fi
 
-  log_info "宿主机全链路隔离演练全部通过（--stack ${TARGET_STACK}）"
+  log_info "宿主机托管全链路隔离演练全部通过（--stack ${TARGET_STACK}）"
 }
 
 main "$@"

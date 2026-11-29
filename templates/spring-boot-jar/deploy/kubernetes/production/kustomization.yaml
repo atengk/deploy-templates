@@ -13,7 +13,7 @@ resources:
 # 镜像坐标一行覆盖入口：默认指向 GHCR 生产级镜像
 # 部署至自有集群时，建议将 newTag 替换为具体的发布版本号或不可变 digest
 images:
-  - name: ghcr.io/atengk/deploy-templates/spring-boot-jar
-    newName: ghcr.io/atengk/deploy-templates/spring-boot-jar
+  - name: ghcr.io/atengk/spring-boot-jar
+    newName: ghcr.io/atengk/spring-boot-jar
     newTag: production
     # digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

@@ -30,26 +30,24 @@ spec:
         prometheus.io/port: "8081"
         prometheus.io/path: "/actuator/prometheus"
     spec:
-      # 配合 Spring Boot 20s 优雅停机宽限期；Distroless 无 shell，直接由 PID 1 JVM 响应 SIGTERM
-      # 若集群为 Kubernetes 1.30+ 且需摘除缓冲，可按需启用原生 sleep preStop 动作：
-      # lifecycle.preStop.sleep.seconds: 5
+      # preStop(5s) + Spring Boot 20s 优雅停机宽限期 + 5s 缓冲 = 30s
       terminationGracePeriodSeconds: 30
       # 应用无需访问 Kubernetes API，禁用 ServiceAccount Token 自动挂载与多余服务链接环境变量
       automountServiceAccountToken: false
       enableServiceLinks: false
-      # Pod 级非 root 安全上下文：精确对齐 Distroless java21-debian12:nonroot 镜像的 UID/GID 65532
+      # Pod 级非 root 安全上下文：精确对齐自建加固 OpenJDK 21 JRE 基础运行镜像 UID/GID 10001
       securityContext:
         runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        fsGroup: 65532
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: spring-boot-jar
           # 重要提示：上线前必须通过 kustomization.yaml 的 images 块锁定为不可变版本标签或 Digest（@sha256:...）
-          image: ghcr.io/atengk/deploy-templates/spring-boot-jar:hardened
+          image: ghcr.io/atengk/spring-boot-jar:hardened
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -69,10 +67,28 @@ spec:
             capabilities:
               drop:
                 - ALL
-          # 挂载可写 emptyDir 覆盖 /tmp，满足 -Djava.io.tmpdir=/tmp 与 TOMCAT_BASEDIR=/tmp/tomcat 写入需求
+          # 停机前短暂缓冲，等待 kube-proxy / Ingress 完成 Endpoints 摘除后再由 tini 转发 SIGTERM 至 JVM
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - sleep 5
+          # 挂载可写 emptyDir 覆盖系统临时目录与 /opt/app/{tmp,logs,data} 读写分离目录
           volumeMounts:
-            - name: tmp
+            - name: sys-tmp
               mountPath: /tmp
+            - name: app-tmp
+              mountPath: /opt/app/tmp
+            - name: app-logs
+              mountPath: /opt/app/logs
+            - name: app-data
+              mountPath: /opt/app/data
+            # 若需无侵入覆盖镜像外配置，可追加挂载只读 ConfigMap：
+            # - name: app-config
+            #   mountPath: /opt/app/config
+            #   readOnly: true
           resources:
             requests:
               cpu: 200m
@@ -107,7 +123,24 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 3
       volumes:
-        # 限制临时目录最大容量，防止异常写入耗尽节点临时存储
-        - name: tmp
+        - name: sys-tmp
+          emptyDir:
+            sizeLimit: 32Mi
+        - name: app-tmp
           emptyDir:
             sizeLimit: 64Mi
+        - name: app-logs
+          emptyDir:
+            sizeLimit: 256Mi
+          # 若需跨 Pod 重建保留 OOM HeapDump / GC 日志，请替换为 PVC：
+          # persistentVolumeClaim:
+          #   claimName: spring-boot-jar-logs-pvc
+        - name: app-data
+          emptyDir:
+            sizeLimit: 256Mi
+          # 若存在持久化数据写入需求，请替换为 PVC：
+          # persistentVolumeClaim:
+          #   claimName: spring-boot-jar-data-pvc
+        # - name: app-config
+        #   configMap:
+        #     name: spring-boot-jar-app-config

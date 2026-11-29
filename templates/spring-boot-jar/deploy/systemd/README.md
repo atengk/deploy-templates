@@ -1,6 +1,6 @@
-# Spring Boot 3 宿主机直跑（`systemd`）部署载体
+# Spring Boot 3 `systemd` 托管（`systemd`）部署载体
 
-本目录提供 Spring Boot 3 可执行 Jar 在**宿主机直跑（Host / `systemd`）** **部署载体**下的三级**独立等级副本**：`quickstart`、`production`、`hardened`，面向 **Ubuntu 22.04/24.04**、**Debian 12** 与 **Rocky/RHEL 9** 等主流 `systemd` Linux 发行版。各等级均基于 [唯一参考应用](../../app/) 契约设计，严格遵循**单应用交付**边界，支持直接拷贝任意单一等级目录落地自有项目。
+本目录提供 Spring Boot 3 可执行 Jar 在 **`systemd` 托管（`systemd`）** **部署载体**下的三级**独立等级副本**：`quickstart`、`production`、`hardened`，面向 **Ubuntu 22.04/24.04**、**Debian 12** 与 **Rocky/RHEL 9** 等主流 `systemd` Linux 发行版。各等级均基于 [唯一参考应用](../../app/) 契约设计，严格遵循**单应用交付**边界，支持直接拷贝任意单一等级目录落地自有项目。
 
 ## 目录结构
 

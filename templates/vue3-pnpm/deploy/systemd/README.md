@@ -1,4 +1,4 @@
-# Vue 3 宿主机直跑（`systemd`）部署载体说明
+# Vue 3 `systemd` 托管（`systemd`）部署载体说明
 
 本目录提供 **Vue 3 + pnpm + Vite** **技术栈**面向 Linux 宿主机的三级**独立等级副本**（`quickstart`、`production`、`hardened`）。各交付等级均包含完整的站点 Nginx 配置、示例环境配置与标准化 Bash 运维脚本，相互独立、互不继承，可直接拷贝单目录迁移落地。
 

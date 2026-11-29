@@ -30,13 +30,15 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: 过滤受影响技术栈与公共验证脚本
+      - name: 过滤受影响技术栈、基础运行镜像与公共验证脚本
         if: github.event_name != 'workflow_dispatch'
         id: filter
         uses: dorny/paths-filter@v3
         with:
           filters: |
             spring_boot:
+              - 'base-images/openjdk21-jre/**'
+              - '!base-images/openjdk21-jre/**/*.md'
               - 'templates/spring-boot-jar/**'
               - '!templates/spring-boot-jar/**/*.md'
               - 'scripts/lib/common.sh'
@@ -48,6 +50,8 @@ jobs:
               - '.github/workflows/release.yml'
               - '.trivyignore'
             vue3:
+              - 'base-images/nginx-unprivileged/**'
+              - '!base-images/nginx-unprivileged/**/*.md'
               - 'templates/vue3-pnpm/**'
               - '!templates/vue3-pnpm/**/*.md'
               - 'scripts/lib/common.sh'
@@ -59,6 +63,8 @@ jobs:
               - '.github/workflows/release.yml'
               - '.trivyignore'
             release_dryrun:
+              - 'base-images/**'
+              - '!base-images/**/*.md'
               - 'templates/spring-boot-jar/**'
               - '!templates/spring-boot-jar/**/*.md'
               - 'templates/vue3-pnpm/**'

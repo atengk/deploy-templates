@@ -35,7 +35,7 @@ deploy/kubernetes/
 
 | 能力维度 | `quickstart`（快速级） | `production`（生产级） | `hardened`（企业加固级） |
 | :--- | :--- | :--- | :--- |
-| **默认镜像坐标** | `ghcr.io/atengk/deploy-templates/vue3-pnpm:quickstart` | `ghcr.io/atengk/deploy-templates/vue3-pnpm:production` | `ghcr.io/atengk/deploy-templates/vue3-pnpm:hardened`（上线前须锁定不可变标签或 Digest） |
+| **默认镜像坐标** | `ghcr.io/atengk/vue3-pnpm:quickstart` | `ghcr.io/atengk/vue3-pnpm:production` | `ghcr.io/atengk/vue3-pnpm:hardened`（上线前须锁定不可变标签或 Digest） |
 | **运行用户与容器端口** | 容器默认用户，监听 `80` | 非 root `runAsUser: 101` / `runAsGroup: 101`，监听 `8080` | 非 root `101:101` + `fsGroupChangePolicy: OnRootMismatch`，监听 `8080` |
 | **一次构建，运行时注入** | 回退镜像构建期变量或默认值 | 通过 [`./production/configmap.yaml`](./production/configmap.yaml) + `envFrom` 注入 `APP_*` 与 `TZ` | 通过 [`./hardened/configmap.yaml`](./hardened/configmap.yaml) + `envFrom` 注入，入口脚本写入 `/tmp/app-runtime/config.js` |
 | **只读根文件系统与挂载** | 可写容器层，无临时卷 | 可写容器层 `/tmp`，无显式卷限制 | `readOnlyRootFilesystem: true` + `emptyDir`（`sizeLimit: 64Mi`）挂载覆盖 `/tmp` |
@@ -93,7 +93,7 @@ curl -fsS -D - http://127.0.0.1:18080/config.js
 
 ```yaml
 images:
-  - name: ghcr.io/atengk/deploy-templates/vue3-pnpm
+  - name: ghcr.io/atengk/vue3-pnpm
     newName: registry.example.com/your-org/vue3-pnpm
     newTag: "1.0.0-hardened"
     # 或移除 newTag 并直接锁定不可变镜像摘要：

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 统一构建并打包双技术栈发版产物、宿主机即用部署归档及 SHA-256 校验清单（以传入版本号为唯一真相源，不修改工作区源码）。
+# 统一构建并打包双技术栈发版产物、systemd/shell 部署归档及 SHA-256 校验清单（以传入版本号为唯一真相源，不修改工作区源码）。
 #
 # @author Ateng
-# @since 2026-11-27
+# @since 2026-11-28
 
 set -euo pipefail
 
@@ -89,22 +89,23 @@ require_build_tools() {
 }
 
 # 仅复制白名单内的部署文档、脚本、服务单元、Nginx 配置与示例环境文件，绝不带入真实 .env
-copy_systemd_tier_files() {
-  local src_systemd_dir="$1"
-  local dst_systemd_dir="$2"
+copy_host_tier_files() {
+  local src_dir="$1"
+  local dst_dir="$2"
+  local label="$3"
   local tier=""
   local file=""
   local base=""
 
-  mkdir -p "${dst_systemd_dir}"
-  cp -f "${src_systemd_dir}/README.md" "${dst_systemd_dir}/README.md"
-  chmod 0644 "${dst_systemd_dir}/README.md"
+  mkdir -p "${dst_dir}"
+  cp -f "${src_dir}/README.md" "${dst_dir}/README.md"
+  chmod 0644 "${dst_dir}/README.md"
 
   for tier in quickstart production hardened; do
-    local src_tier="${src_systemd_dir}/${tier}"
-    local dst_tier="${dst_systemd_dir}/${tier}"
+    local src_tier="${src_dir}/${tier}"
+    local dst_tier="${dst_dir}/${tier}"
     [[ -d "${src_tier}" ]] || {
-      log_error "缺少宿主机等级目录：${src_tier}"
+      log_error "缺少 ${label} 等级目录：${src_tier}"
       exit 1
     }
     mkdir -p "${dst_tier}"
@@ -139,11 +140,14 @@ verify_stage_clean_and_safe() {
 build_spring_boot_artifacts() {
   local sb_app_dir="${REPO_ROOT}/templates/spring-boot-jar/app"
   local sb_systemd_dir="${REPO_ROOT}/templates/spring-boot-jar/deploy/systemd"
+  local sb_shell_dir="${REPO_ROOT}/templates/spring-boot-jar/deploy/shell"
   local target_jar="${sb_app_dir}/target/app.jar"
   local out_jar_name="spring-boot-jar-${VERSION}.jar"
   local out_jar_path="${OUT_DIR}/${out_jar_name}"
   local out_sys_name="spring-boot-jar-systemd-${VERSION}.tar.gz"
   local out_sys_path="${OUT_DIR}/${out_sys_name}"
+  local out_shell_name="spring-boot-jar-shell-${VERSION}.tar.gz"
+  local out_shell_path="${OUT_DIR}/${out_shell_name}"
 
   if [[ "${SKIP_TESTS}" != "true" ]]; then
     log_info "运行 Spring Boot 3 参考应用测试..."
@@ -177,7 +181,7 @@ build_spring_boot_artifacts() {
   fi
   log_pass "Spring Boot 3 Jar 构建与版本注入验证通过：${out_jar_name}"
 
-  # 组装并打包 Spring Boot 3 宿主机即用部署归档
+  # 1. 组装并打包 Spring Boot 3 systemd 托管即用部署归档
   local stage_name="spring-boot-jar-systemd-${VERSION}"
   local stage_root="${WORK_TMP}/${stage_name}"
   mkdir -p "${stage_root}"
@@ -185,15 +189,33 @@ build_spring_boot_artifacts() {
   chmod 0644 "${stage_root}/README.md"
   cp -f "${out_jar_path}" "${stage_root}/app.jar"
   chmod 0644 "${stage_root}/app.jar"
-  copy_systemd_tier_files "${sb_systemd_dir}" "${stage_root}/deploy/systemd"
+  copy_host_tier_files "${sb_systemd_dir}" "${stage_root}/deploy/systemd" "systemd"
   verify_stage_clean_and_safe "${stage_root}" "spring-boot-jar-systemd"
 
   tar -C "${WORK_TMP}" -czf "${out_sys_path}" "${stage_name}"
   if [[ ! -s "${out_sys_path}" ]]; then
-    log_error "Spring Boot 3 宿主机归档打包失败：${out_sys_path}"
+    log_error "Spring Boot 3 systemd 部署归档打包失败：${out_sys_path}"
     exit 1
   fi
-  log_pass "Spring Boot 3 宿主机即用部署归档生成通过：${out_sys_name}"
+  log_pass "Spring Boot 3 systemd 即用部署归档生成通过：${out_sys_name}"
+
+  # 2. 组装并打包 Spring Boot 3 Shell 脚本托管即用部署归档
+  local shell_stage_name="spring-boot-jar-shell-${VERSION}"
+  local shell_stage_root="${WORK_TMP}/${shell_stage_name}"
+  mkdir -p "${shell_stage_root}"
+  cp -f "${sb_shell_dir}/README.md" "${shell_stage_root}/README.md"
+  chmod 0644 "${shell_stage_root}/README.md"
+  cp -f "${out_jar_path}" "${shell_stage_root}/app.jar"
+  chmod 0644 "${shell_stage_root}/app.jar"
+  copy_host_tier_files "${sb_shell_dir}" "${shell_stage_root}/deploy/shell" "shell"
+  verify_stage_clean_and_safe "${shell_stage_root}" "spring-boot-jar-shell"
+
+  tar -C "${WORK_TMP}" -czf "${out_shell_path}" "${shell_stage_name}"
+  if [[ ! -s "${out_shell_path}" ]]; then
+    log_error "Spring Boot 3 Shell 脚本托管归档打包失败：${out_shell_path}"
+    exit 1
+  fi
+  log_pass "Spring Boot 3 Shell 脚本托管即用部署归档生成通过：${out_shell_name}"
 }
 
 build_vue3_artifacts() {
@@ -258,22 +280,22 @@ build_vue3_artifacts() {
   fi
   log_pass "Vue 3 静态产物归档与版本注入验证通过：${out_dist_name}"
 
-  # 组装并打包 Vue 3 宿主机即用部署归档
+  # 组装并打包 Vue 3 systemd 托管即用部署归档
   local stage_name="vue3-pnpm-systemd-${VERSION}"
   local stage_root="${WORK_TMP}/${stage_name}"
   mkdir -p "${stage_root}/dist"
   cp -f "${vue_systemd_dir}/README.md" "${stage_root}/README.md"
   chmod 0644 "${stage_root}/README.md"
   cp -a "${dist_dir}/." "${stage_root}/dist/"
-  copy_systemd_tier_files "${vue_systemd_dir}" "${stage_root}/deploy/systemd"
+  copy_host_tier_files "${vue_systemd_dir}" "${stage_root}/deploy/systemd" "systemd"
   verify_stage_clean_and_safe "${stage_root}" "vue3-pnpm-systemd"
 
   tar -C "${WORK_TMP}" -czf "${out_sys_path}" "${stage_name}"
   if [[ ! -s "${out_sys_path}" ]]; then
-    log_error "Vue 3 宿主机归档打包失败：${out_sys_path}"
+    log_error "Vue 3 systemd 部署归档打包失败：${out_sys_path}"
     exit 1
   fi
-  log_pass "Vue 3 宿主机即用部署归档生成通过：${out_sys_name}"
+  log_pass "Vue 3 systemd 即用部署归档生成通过：${out_sys_name}"
 }
 
 generate_and_verify_checksums() {
@@ -281,10 +303,13 @@ generate_and_verify_checksums() {
     "spring-boot-jar-${VERSION}.jar"
     "vue3-pnpm-dist-${VERSION}.tar.gz"
     "spring-boot-jar-systemd-${VERSION}.tar.gz"
+    "spring-boot-jar-shell-${VERSION}.tar.gz"
     "vue3-pnpm-systemd-${VERSION}.tar.gz"
   )
   local sbom=""
   local optional_sboms=(
+    "openjdk21-jre-${VERSION}.spdx.json"
+    "nginx-unprivileged-${VERSION}.spdx.json"
     "spring-boot-jar-${VERSION}-hardened.spdx.json"
     "vue3-pnpm-${VERSION}-hardened.spdx.json"
   )

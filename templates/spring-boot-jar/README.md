@@ -7,14 +7,16 @@
 ```text
 templates/spring-boot-jar/
 ├── README.md                  # 技术栈总览、参考应用契约与部署载体导航
-├── app/                       # 唯一共享参考应用源码（供全部四类载体共用）
+├── .dockerignore              # 根目录容器构建上下文忽略规则
+├── app/                       # 唯一共享参考应用源码（供全部五类载体共用）
 │   ├── pom.xml
 │   ├── .dockerignore
 │   └── src/
 └── deploy/
     ├── docker/                # Docker 部署载体（quickstart / production / hardened）
     ├── compose/               # Docker Compose 部署载体（quickstart / production / hardened）
-    ├── systemd/               # 宿主机直跑 systemd 部署载体（quickstart / production / hardened）
+    ├── systemd/               # systemd 托管部署载体（quickstart / production / hardened）
+    ├── shell/                 # Shell 脚本托管部署载体（quickstart / production / hardened）
     └── kubernetes/            # Kubernetes 部署载体（quickstart / production / hardened）
 ```
 
@@ -45,32 +47,21 @@ templates/spring-boot-jar/
 | `APP_VERSION` | `@app.version@`（构建注入） | 运行时版本号；优先读取环境变量 `APP_VERSION`，否则回退 Maven 构建参数 `-Dapp.version` 注入值 |
 | `APP_ENV` | `default` | 当前运行阶段标识（如 `quickstart`、`production`、`hardened`） |
 | `APP_MESSAGE` | `Spring Boot 3 参考应用运行正常` | `/api/info` 中展示的非敏感提示文本 |
-| `TOMCAT_BASEDIR` | `${java.io.tmpdir}/tomcat` | 内嵌 Tomcat 临时工作目录，只读根文件系统下可挂载 `/tmp` 配合使用 |
+| `TOMCAT_BASEDIR` | `${java.io.tmpdir}/tomcat` | 内嵌 Tomcat 临时工作目录，只读根文件系统下可挂载 `/opt/app/tmp` 或 `/tmp` 配合使用 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 空（默认关闭） | 标准 OpenTelemetry Collector HTTP 端点（如 `http://otel-collector:4318`）；未配置或为空白时不激活 OTLP 导出，无 Collector 时零报错日志 |
 | `EXTERNAL_API_URL` | 空 | 单应用交付边界外部依赖地址占位示例，`/api/info` 仅展示布尔配置状态而不泄露 URL 明文 |
 
 ### 3. 优雅停机与日志输出
 
 - **优雅停机**：默认配置 `server.shutdown=graceful` 与 `spring.lifecycle.timeout-per-shutdown-phase=20s`，收到 `SIGTERM` 时停止接收新流量并在 20 秒宽限期内排空在途请求。
-- **日志输出**：所有应用日志默认输出至标准输出（`stdout`）与标准错误（`stderr`），交由容器日志引擎或宿主机 `systemd-journald` 统一采集，不写本地磁盘日志文件。
-
-### 4. 内置零依赖 JDK 健康检查探针（`com.ateng.deploy.HealthCheck`）
-
-为支持无 `shell`、无 `curl` 的 Distroless `hardened` 镜像执行原生容器 `HEALTHCHECK`，参考应用内置零第三方依赖的轻量 JDK 探针类 `com.ateng.deploy.HealthCheck`（仅依赖标准库 `java.net.http.HttpClient`）。
-
-探针目标 URL 解析优先级如下：
-1. 命令行首个参数（如 `java -cp /app/app.jar com.ateng.deploy.HealthCheck http://127.0.0.1:8081/actuator/health/readiness`）
-2. 环境变量 `HEALTHCHECK_URL`
-3. 环境变量 `MANAGEMENT_SERVER_PORT` 或回退 `SERVER_PORT`（默认 `8080`）+ `HEALTHCHECK_PATH`（默认 `/actuator/health/readiness`）组装 `http://127.0.0.1:<port><path>`
-
-探测响应 HTTP 状态码为 `200` 时退出码为 `0`，其余状态码、连接失败或超时统一返回退出码 `1`。
+- **日志输出**：应用控制台日志默认输出至标准输出（`stdout`）与标准错误（`stderr`），交由容器日志引擎、`systemd-journald` 或 Shell 轮转日志统一采集；容器与 Shell `production`/`hardened` 同时支持通过 `/opt/app/logs` 或 `${APP_HOME}/logs` 输出滚动 GC 日志与 OOM Dump。
 
 ## 本地构建与验证
 
 在仓库根目录下执行以下 Maven 命令完成测试与打包：
 
 ```bash
-# 1. 运行单元测试与集成测试（覆盖 HealthCheck 探针、端口隔离与 OTLP 默认关闭）
+# 1. 运行单元测试与集成测试（覆盖端口隔离、/api/info 与 OTLP 默认关闭）
 mvn -f templates/spring-boot-jar/app/pom.xml test
 
 # 2. 注入指定版本号打包可执行 Jar（输出至 templates/spring-boot-jar/app/target/app.jar）
@@ -80,13 +71,14 @@ mvn -f templates/spring-boot-jar/app/pom.xml -DskipTests package -Dapp.version=v
 SERVER_PORT=8080 MANAGEMENT_SERVER_PORT=8081 java -jar templates/spring-boot-jar/app/target/app.jar
 ```
 
-## 四类部署载体入口
+## 五类部署载体入口
 
 每个**部署载体**均按**独立等级副本**原则提供 `quickstart`、`production`、`hardened` 三级配置：
 
 | 部署载体 | 载体目录 | 说明文档 | 交付状态 |
 | :--- | :--- | :--- | :--- |
-| **Docker** | `deploy/docker/` | [Docker 部署载体说明](./deploy/docker/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |
+| **Docker** | `deploy/docker/` | [Docker 部署载体说明](./deploy/docker/README.md) | 已就绪（`production` / `hardened` 继承 `openjdk21-jre` + `entrypoint.sh`） |
 | **Docker Compose** | `deploy/compose/` | [Docker Compose 部署载体说明](./deploy/compose/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |
-| **宿主机直跑（`systemd`）** | `deploy/systemd/` | [宿主机直跑部署载体说明](./deploy/systemd/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |
+| **`systemd` 托管（`systemd`）** | `deploy/systemd/` | [`systemd` 托管部署载体说明](./deploy/systemd/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |
+| **Shell 脚本托管（`shell`）** | `deploy/shell/` | [Shell 脚本托管部署载体说明](./deploy/shell/README.md) | 已就绪（免 `root` 单根目录 `app.sh` 与发布回滚） |
 | **Kubernetes** | `deploy/kubernetes/` | [Kubernetes 部署载体说明](./deploy/kubernetes/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |

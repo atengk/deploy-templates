@@ -1,8 +1,8 @@
 #!/bin/sh
-# 生成 Vue 3 运行时配置脚本并启动 Nginx 服务。
+# 生成 Vue 3 运行时配置脚本，校验可写目录与 Nginx 配置并启动 Nginx 服务。
 #
 # @author Ateng
-# @since 2026-11-27
+# @since 2026-11-28
 
 set -eu
 
@@ -10,13 +10,21 @@ RUNTIME_DIR="${APP_RUNTIME_CONFIG_DIR:-/tmp/app-runtime}"
 RUNTIME_FILE="${APP_RUNTIME_CONFIG_FILE:-${RUNTIME_DIR}/config.js}"
 NGINX_TEMP_DIR="${NGINX_TEMP_DIR:-/tmp/nginx}"
 
-# 1. 确保运行时配置与 Nginx 临时子目录在可写目录中就绪
-mkdir -p "${RUNTIME_DIR}" \
+# 1. 确保并校验运行时配置与 Nginx 临时子目录在可写目录中就绪
+if ! mkdir -p "${RUNTIME_DIR}" \
   "${NGINX_TEMP_DIR}/client_temp" \
   "${NGINX_TEMP_DIR}/proxy_temp" \
   "${NGINX_TEMP_DIR}/fastcgi_temp" \
   "${NGINX_TEMP_DIR}/uwsgi_temp" \
-  "${NGINX_TEMP_DIR}/scgi_temp"
+  "${NGINX_TEMP_DIR}/scgi_temp" 2>/dev/null; then
+  printf '[ERROR] 无法创建运行期目录（%s 或 %s），若启用了只读根文件系统请确认已挂载可写 /tmp\n' "${RUNTIME_DIR}" "${NGINX_TEMP_DIR}" >&2
+  exit 1
+fi
+
+if [ ! -w "${RUNTIME_DIR}" ] || [ ! -w "${NGINX_TEMP_DIR}" ]; then
+  printf '[ERROR] 运行期目录不可写（%s / %s），请检查容器运行用户（UID 101）及 /tmp 挂载权限\n' "${RUNTIME_DIR}" "${NGINX_TEMP_DIR}" >&2
+  exit 1
+fi
 
 # 2. 通过 awk ENVIRON 安全读取并转义环境变量，避免 Shell 展开与 XSS 注入风险
 LC_ALL=C awk '
@@ -70,9 +78,31 @@ BEGIN {
 
 mv "${RUNTIME_FILE}.tmp" "${RUNTIME_FILE}"
 
-# 3. 移交控制权给 Nginx（或调用方传入命令），确保 SIGTERM 可直达 PID 1
+injected_keys=""
+for key in APP_TITLE APP_VERSION APP_ENV APP_API_BASE_URL; do
+  val="$(printenv "${key}" 2>/dev/null || true)"
+  if [ -n "${val}" ]; then
+    if [ -n "${injected_keys}" ]; then
+      injected_keys="${injected_keys}, ${key}"
+    else
+      injected_keys="${key}"
+    fi
+  fi
+done
+printf '[INFO] 已生成运行时配置 %s（注入字段：%s；APP_ENV=%s；APP_VERSION=%s）\n' \
+  "${RUNTIME_FILE}" "${injected_keys:-无（回退构建期默认值）}" "${APP_ENV:-未覆盖}" "${APP_VERSION:-构建期注入}"
+
+# 3. 若即将启动 Nginx，先执行配置自检避免静默崩溃循环，随后移交控制权给 PID 1
 if [ "$#" -eq 0 ]; then
   set -- nginx -g "daemon off;"
+fi
+
+if [ "${1:-}" = "nginx" ]; then
+  if ! nginx -t -q >/dev/null 2>&1; then
+    printf '[ERROR] Nginx 配置语法校验失败：\n' >&2
+    nginx -t >&2 || true
+    exit 1
+  fi
 fi
 
 exec "$@"

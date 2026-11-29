@@ -1,5 +1,6 @@
 # 语法声明与全局基础镜像源参数
 ARG BASE_IMAGE_REGISTRY=docker.io
+ARG BASE_NGINX_IMAGE=ghcr.io/atengk/nginx-unprivileged:1.30-alpine
 ARG PNPM_REGISTRY=https://registry.npmjs.org
 ARG APP_VERSION=0.0.0-dev
 
@@ -29,28 +30,18 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 COPY app/ ./
 RUN pnpm build
 
-# 阶段 2：基于非特权 Nginx 构建兼容只读根文件系统与零特权裁剪的企业加固级镜像
-FROM ${BASE_IMAGE_REGISTRY}/nginx/nginx-unprivileged:1.30-alpine
+# 阶段 2：继承自建 Nginx Unprivileged 基础运行镜像，叠加只读静态产物与全 /tmp 隔离配置
+# hadolint ignore=DL3006
+FROM ${BASE_NGINX_IMAGE}
 
 USER root
 
-ENV TZ=Asia/Shanghai
-
-# 安装时区数据包并默认链接 Asia/Shanghai（允许外部通过 TZ 环境变量覆盖）
-# hadolint ignore=DL3018
-RUN apk add --no-cache tzdata \
-    && ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime \
-    && echo "${TZ}" > /etc/timezone
-
 COPY deploy/docker/hardened/nginx.conf /etc/nginx/nginx.conf
-COPY deploy/docker/hardened/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0555 deploy/docker/hardened/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --from=builder /workspace/dist /usr/share/nginx/html
 
-# 移除默认站点配置、加固静态产物为非 root 只读权限，并预置 /tmp 可写工作目录
+# 移除默认站点配置并加固静态产物为非 root 只读权限（0755/0644）
 RUN rm -f /etc/nginx/conf.d/default.conf \
-    && mkdir -p /tmp/app-runtime /tmp/nginx \
-    && chown 101:101 /tmp/app-runtime /tmp/nginx \
-    && chmod 0755 /usr/local/bin/docker-entrypoint.sh \
     && find /usr/share/nginx/html -type d -exec chmod 0755 {} + \
     && find /usr/share/nginx/html -type f -exec chmod 0644 {} +
 

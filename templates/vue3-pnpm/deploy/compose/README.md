@@ -22,7 +22,7 @@ deploy/compose/
 
 | 能力维度 | [`quickstart`](./quickstart/compose.yaml)（快速级） | [`production`](./production/compose.yaml)（生产级） | [`hardened`](./hardened/compose.yaml)（企业加固级） |
 | :--- | :--- | :--- | :--- |
-| **镜像坐标与构建复用** | `ghcr.io/atengk/deploy-templates/vue3-pnpm:quickstart`<br>复用 `../docker/quickstart/Dockerfile` | `ghcr.io/atengk/deploy-templates/vue3-pnpm:production`<br>复用 `../docker/production/Dockerfile` | `ghcr.io/atengk/deploy-templates/vue3-pnpm:hardened`<br>复用 `../docker/hardened/Dockerfile` |
+| **镜像坐标与构建复用** | `ghcr.io/atengk/vue3-pnpm:quickstart`<br>复用 `../docker/quickstart/Dockerfile` | `ghcr.io/atengk/vue3-pnpm:production`<br>复用 `../docker/production/Dockerfile`（`BASE_NGINX_IMAGE`） | `ghcr.io/atengk/vue3-pnpm:hardened`<br>复用 `../docker/hardened/Dockerfile`（`BASE_NGINX_IMAGE`） |
 | **运行用户与端口映射** | 默认用户，`${APP_PORT:-8080}:80` | 非 root UID `101`，`${APP_PORT:-8080}:8080` | 显式声明 `user: "101:101"`，`${APP_PORT:-8080}:8080` |
 | **一次构建，运行时注入** | 未启用运行期脚本注入，回退构建期变量 | 通过 `environment` 注入 `APP_TITLE`、`APP_VERSION`、`APP_ENV`、`APP_API_BASE_URL` | 在只读模式下将运行期配置安全转义写入 `/tmp/app-runtime/config.js` |
 | **重启与健康检查** | 不配置自动重启与容器级 `healthcheck` | `restart: unless-stopped`、`stop_grace_period: 15s`，内置 `/healthz` 探针 | `restart: unless-stopped`、`stop_grace_period: 15s`，内置 `/healthz` 探针 |
