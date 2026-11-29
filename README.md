@@ -112,9 +112,10 @@ pnpm --dir templates/vue3-pnpm/app build
 正式发版严格仅由语义化发布标签（`v*.*.*`）触发 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，先调用 [`.github/workflows/verify.yml`](./.github/workflows/verify.yml) 完成全量前置质量与安全门禁，随后依次执行：
 
 1. **`publish-base-images`**：跨架构构建推送 `linux/amd64` + `linux/arm64` 双栈**基础运行镜像**并生成 SPDX SBOM；
-2. **`publish-app-images`**：锁定当次不可变基础镜像 Digest 构建并推送 6 份双架构应用参考镜像与 `hardened` SBOM；
-3. **`mirror-acr-images`（可选非阻断）**：当仓库配置了阿里云 ACR Variables / Secrets 时，零重编跨仓复制上述全部 4 个双架构镜像至阿里云 ACR 国内镜像源，异常仅告警、不阻塞主发版与 Release；
-4. **`create-release`**：合流 4 份 SBOM 与 [`scripts/package-release.sh`](./scripts/package-release.sh) 构建的 5 份离线归档（共 10 个附件）上传至 GitHub Release。
+2. **`build-app-artifacts`（第一阶段并行）**：利用 Runner Maven / pnpm 缓存一次性执行 [`scripts/package-release.sh`](./scripts/package-release.sh) 编译注入精确版本的应用产物（`app.jar`、`dist/`）与离线归档；
+3. **`publish-app-images`**：锁定当次不可变基础镜像 Digest 与第一阶段预构建产物，全量走**产物构建**（`Dockerfile.artifact`）零重复编译装配并推送 6 份双架构应用参考镜像与 `hardened` SBOM；
+4. **`mirror-acr-images`（可选非阻断）**：当仓库配置了阿里云 ACR Variables / Secrets 时，零重编跨仓复制上述全部 4 个双架构镜像至阿里云 ACR 国内镜像源，异常仅告警、不阻塞主发版与 Release；
+5. **`create-release`**：合流 4 份 SBOM 与第一阶段打包的 5 份离线归档（共 10 个附件）生成 `SHA256SUMS.txt` 并上传至 GitHub Release。
 
 ### 1. 两级 GHCR 容器镜像坐标
 
@@ -204,7 +205,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 │   ├── openjdk21-jre/               # Spring Boot 3 加固 JRE 基础运行镜像与自验收脚本
 │   └── nginx-unprivileged/          # Vue 3 非特权 Nginx 基础运行镜像与自验收脚本
 ├── docs/
-│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0009）
+│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0010）
 │   └── agents/                      # 领域建模与 Issue 分诊协作规范
 ├── scripts/
 │   ├── lib/
@@ -231,6 +232,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
     - [ADR-0007：两级 GHCR 坐标与两阶段发版](./docs/adr/0007-flat-ghcr-coordinates-and-two-stage-release.md)
     - [ADR-0008：全三级统一基础运行镜像与双构建形态](./docs/adr/0008-unified-base-images-and-artifact-dockerfiles.md)
     - [ADR-0009：以 GHCR 为主源并接入阿里云 ACR 非阻断国内镜像源](./docs/adr/0009-aliyun-acr-non-blocking-domestic-mirror.md)
+    - [ADR-0010：发版流水线单次预构建与产物装配](./docs/adr/0010-single-build-artifact-assembly-in-release.md)
   - 代理协作指南：[`AGENTS.md`](./AGENTS.md)、[`domain.md`](./docs/agents/domain.md)、[`issue-tracker.md`](./docs/agents/issue-tracker.md)、[`triage-labels.md`](./docs/agents/triage-labels.md)
   - 工程基线文件：[`.gitattributes`](./.gitattributes)、[`.editorconfig`](./.editorconfig)、[`.gitignore`](./.gitignore)
 

@@ -406,13 +406,20 @@ jobs:
           assert rel_jobs["verify"]["uses"] == "./.github/workflows/verify.yml", "release.yml 未复用 verify.yml"
           assert rel_jobs["publish-base-images"]["needs"] == "verify"
           assert rel_jobs["publish-base-images"]["permissions"] == {"contents": "read", "packages": "write"}
-          assert rel_jobs["publish-app-images"]["needs"] == "publish-base-images"
+          assert "build-app-artifacts" in rel_jobs, "release.yml 缺少预构建应用产物作业 build-app-artifacts"
+          assert rel_jobs["build-app-artifacts"]["needs"] == "verify"
+          assert rel_jobs["build-app-artifacts"]["permissions"] == {"contents": "read"}
+          assert set(rel_jobs["publish-app-images"]["needs"]) == {"publish-base-images", "build-app-artifacts"}
           assert rel_jobs["publish-app-images"]["permissions"] == {"contents": "read", "packages": "write"}
+          for item in rel_jobs["publish-app-images"]["strategy"]["matrix"]["include"]:
+              assert item["dockerfile"].endswith("/Dockerfile.artifact"), (
+                  f"publish-app-images 必须使用产物构建 Dockerfile.artifact 以消除并发拉取依赖限流：{item}"
+              )
           assert "mirror-acr-images" in rel_jobs, "release.yml 缺少阿里云 ACR 非阻断同步作业 mirror-acr-images"
           assert set(rel_jobs["mirror-acr-images"]["needs"]) == {"publish-base-images", "publish-app-images"}
           assert rel_jobs["mirror-acr-images"]["permissions"] == {"contents": "read"}
           assert rel_jobs["mirror-acr-images"].get("continue-on-error") is True, "mirror-acr-images 必须设置 continue-on-error: true 以避免阻断发版"
-          assert set(rel_jobs["create-release"]["needs"]) == {"publish-base-images", "publish-app-images"}
+          assert set(rel_jobs["create-release"]["needs"]) == {"publish-base-images", "publish-app-images", "build-app-artifacts"}
           assert rel_jobs["create-release"]["permissions"] == {"contents": "write"}
           assert ("write" + "-all") not in rel_text and ("docker " + "save") not in rel_text
           for job_id, job_cfg in rel_jobs.items():

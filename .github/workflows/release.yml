@@ -157,9 +157,77 @@ jobs:
           path: ${{ runner.temp }}/sbom/${{ matrix.name }}-${{ github.ref_name }}.spdx.json
           if-no-files-found: error
 
+  build-app-artifacts:
+    name: 第一阶段（并行）：单次预构建应用产物与离线交付归档
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: 检出仓库源码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 21（Temurin）与 Maven 缓存
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: 安装 pnpm 11.21.0
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+
+      - name: 配置 Node.js 22 与 pnpm 缓存
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: templates/vue3-pnpm/app/pnpm-lock.yaml
+
+      - name: 单次编译双栈应用产物并打包离线交付归档
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          OUT_DIR="${RUNNER_TEMP}/release-offline"
+          mkdir -p "${OUT_DIR}"
+
+          bash scripts/package-release.sh \
+            --version "${TAG_NAME}" \
+            --output-dir "${OUT_DIR}" \
+            --install-deps always \
+            --skip-tests
+
+          test -s templates/spring-boot-jar/app/target/app.jar
+          test -s templates/vue3-pnpm/app/dist/index.html
+          rm -f "${OUT_DIR}/SHA256SUMS.txt"
+
+      - name: 上传 Spring Boot 3 预构建 Jar 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-artifact-spring-boot-jar
+          path: templates/spring-boot-jar/app/target/app.jar
+          if-no-files-found: error
+
+      - name: 上传 Vue 3 预构建静态产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-artifact-vue3-pnpm
+          path: templates/vue3-pnpm/app/dist
+          if-no-files-found: error
+
+      - name: 上传离线发版归档制品（供 Release 阶段合流 SBOM）
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-offline-archives
+          path: ${{ runner.temp }}/release-offline
+          if-no-files-found: error
+
   publish-app-images:
-    name: 第二阶段：基于不可变底座推送双架构应用镜像
-    needs: publish-base-images
+    name: 第二阶段：基于不可变底座与预构建产物装配双架构应用镜像
+    needs:
+      - publish-base-images
+      - build-app-artifacts
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -171,27 +239,27 @@ jobs:
           - stack: spring-boot-jar
             tier: quickstart
             context: templates/spring-boot-jar
-            dockerfile: templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile
+            dockerfile: templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile.artifact
           - stack: spring-boot-jar
             tier: production
             context: templates/spring-boot-jar
-            dockerfile: templates/spring-boot-jar/deploy/docker/production/Dockerfile
+            dockerfile: templates/spring-boot-jar/deploy/docker/production/Dockerfile.artifact
           - stack: spring-boot-jar
             tier: hardened
             context: templates/spring-boot-jar
-            dockerfile: templates/spring-boot-jar/deploy/docker/hardened/Dockerfile
+            dockerfile: templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact
           - stack: vue3-pnpm
             tier: quickstart
             context: templates/vue3-pnpm
-            dockerfile: templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile
+            dockerfile: templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile.artifact
           - stack: vue3-pnpm
             tier: production
             context: templates/vue3-pnpm
-            dockerfile: templates/vue3-pnpm/deploy/docker/production/Dockerfile
+            dockerfile: templates/vue3-pnpm/deploy/docker/production/Dockerfile.artifact
           - stack: vue3-pnpm
             tier: hardened
             context: templates/vue3-pnpm
-            dockerfile: templates/vue3-pnpm/deploy/docker/hardened/Dockerfile
+            dockerfile: templates/vue3-pnpm/deploy/docker/hardened/Dockerfile.artifact
     steps:
       - name: 检出仓库源码
         uses: actions/checkout@v4
@@ -202,6 +270,28 @@ jobs:
           pattern: base-image-meta-*
           merge-multiple: true
           path: ${{ runner.temp }}/base-meta
+
+      - name: 下载 Spring Boot 3 预构建 Jar 产物
+        if: matrix.stack == 'spring-boot-jar'
+        uses: actions/download-artifact@v4
+        with:
+          name: app-artifact-spring-boot-jar
+          path: templates/spring-boot-jar/app/target
+
+      - name: 下载 Vue 3 预构建静态产物
+        if: matrix.stack == 'vue3-pnpm'
+        uses: actions/download-artifact@v4
+        with:
+          name: app-artifact-vue3-pnpm
+          path: templates/vue3-pnpm/app/dist
+
+      - name: 校验当前技术栈预构建产物就绪
+        run: |
+          if [ "${{ matrix.stack }}" = "spring-boot-jar" ]; then
+            test -s templates/spring-boot-jar/app/target/app.jar
+          else
+            test -s templates/vue3-pnpm/app/dist/index.html
+          fi
 
       - name: 解析不可变基础运行镜像 Digest 引用
         id: base_refs
@@ -270,9 +360,10 @@ jobs:
           sbom: false
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
-            APP_VERSION=${{ github.ref_name }}
             BASE_JRE_IMAGE=${{ steps.base_refs.outputs.jre_ref }}
             BASE_NGINX_IMAGE=${{ steps.base_refs.outputs.nginx_ref }}
+            JAR_PATH=app/target/app.jar
+            DIST_DIR=app/dist
           labels: |
             org.opencontainers.image.title=${{ matrix.stack }}-${{ matrix.tier }}
             org.opencontainers.image.version=${{ github.ref_name }}
@@ -543,35 +634,20 @@ jobs:
           PYEOF
 
   create-release:
-    name: 打包全量离线产物并创建 GitHub Release
+    name: 合流全量离线产物并创建 GitHub Release
     needs:
       - publish-base-images
       - publish-app-images
+      - build-app-artifacts
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: 检出仓库源码
-        uses: actions/checkout@v4
-
-      - name: 配置 JDK 21（Temurin）与 Maven 缓存
-        uses: actions/setup-java@v4
+      - name: 下载第一阶段离线发版归档制品
+        uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-
-      - name: 安装 pnpm 11.21.0
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.21.0
-
-      - name: 配置 Node.js 22 与 pnpm 缓存
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: pnpm
-          cache-dependency-path: templates/vue3-pnpm/app/pnpm-lock.yaml
+          name: release-offline-archives
+          path: ${{ runner.temp }}/release-artifacts
 
       - name: 下载基础运行镜像元数据制品
         uses: actions/download-artifact@v4
@@ -591,7 +667,7 @@ jobs:
           pattern: sbom-*
           path: ${{ runner.temp }}/downloaded-artifacts
 
-      - name: 构建发版产物、合流全部 4 份 SBOM 并生成校验清单
+      - name: 合流离线交付件与 4 份 SBOM 并生成校验清单
         run: |
           TAG_NAME="${GITHUB_REF_NAME}"
           RELEASE_DIR="${RUNNER_TEMP}/release-artifacts"
@@ -602,13 +678,7 @@ jobs:
           cp "${RUNNER_TEMP}/downloaded-artifacts/sbom-spring-boot-jar/spring-boot-jar-${TAG_NAME}-hardened.spdx.json" "${RELEASE_DIR}/"
           cp "${RUNNER_TEMP}/downloaded-artifacts/sbom-vue3-pnpm/vue3-pnpm-${TAG_NAME}-hardened.spdx.json" "${RELEASE_DIR}/"
 
-          bash scripts/package-release.sh \
-            --version "${TAG_NAME}" \
-            --output-dir "${RELEASE_DIR}" \
-            --install-deps always \
-            --skip-tests
-
-          expected_files=(
+          hash_files=(
             "spring-boot-jar-${TAG_NAME}.jar"
             "vue3-pnpm-dist-${TAG_NAME}.tar.gz"
             "spring-boot-jar-systemd-${TAG_NAME}.tar.gz"
@@ -618,9 +688,19 @@ jobs:
             "nginx-unprivileged-${TAG_NAME}.spdx.json"
             "spring-boot-jar-${TAG_NAME}-hardened.spdx.json"
             "vue3-pnpm-${TAG_NAME}-hardened.spdx.json"
-            "SHA256SUMS.txt"
           )
 
+          for f in "${hash_files[@]}"; do
+            test -s "${RELEASE_DIR}/${f}"
+          done
+
+          (
+            cd "${RELEASE_DIR}"
+            sha256sum "${hash_files[@]}" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          expected_files=("${hash_files[@]}" "SHA256SUMS.txt")
           for f in "${expected_files[@]}"; do
             test -s "${RELEASE_DIR}/${f}"
           done
@@ -628,7 +708,6 @@ jobs:
           actual_count="$(find "${RELEASE_DIR}" -maxdepth 1 -type f | wc -l | tr -d '[:space:]')"
           test "${actual_count}" -eq "${#expected_files[@]}"
           ! grep -q '/' "${RELEASE_DIR}/SHA256SUMS.txt"
-          (cd "${RELEASE_DIR}" && sha256sum -c SHA256SUMS.txt)
 
       - name: 生成中文 Release Notes（含 2 个基础镜像 + 6 个应用镜像 Digest）
         env:
