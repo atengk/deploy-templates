@@ -77,8 +77,10 @@ jobs:
           mvn -B -ntp -f templates/spring-boot-jar/app/pom.xml test
           mvn -B -ntp -f templates/spring-boot-jar/app/pom.xml -DskipTests package "-Dapp.version=${{ inputs.app_version }}"
 
-      - name: 配置 Docker Buildx
+      - name: 配置 Docker Buildx（宿主机 docker 驱动以复用本地基础镜像）
         uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
 
       - name: Hadolint 静态检查（OpenJDK 21 JRE 基础运行镜像）
         uses: hadolint/hadolint-action@v3.1.0
@@ -155,8 +157,10 @@ jobs:
           VITE_APP_VERSION: ${{ inputs.vue_app_version || inputs.app_version }}
         run: pnpm --dir templates/vue3-pnpm/app build
 
-      - name: 配置 Docker Buildx
+      - name: 配置 Docker Buildx（宿主机 docker 驱动以复用本地基础镜像）
         uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
 
       - name: Hadolint 静态检查（Nginx Unprivileged 基础运行镜像）
         uses: hadolint/hadolint-action@v3.1.0

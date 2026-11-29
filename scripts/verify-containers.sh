@@ -122,6 +122,13 @@ require_docker_tools() {
     log_error "未找到 curl 命令"
     exit 1
   fi
+
+  # 绑定当前宿主机 Docker Context 对应的本地驱动，避免外部活跃的 docker-container builder 隔离本地基础运行镜像
+  if [[ -z "${BUILDX_BUILDER:-}" ]]; then
+    local active_context=""
+    active_context="$(docker context show 2>/dev/null || printf 'default')"
+    export BUILDX_BUILDER="${active_context:-default}"
+  fi
 }
 
 NEXT_FALLBACK_PORT=18100
