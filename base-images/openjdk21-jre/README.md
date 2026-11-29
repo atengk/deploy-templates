@@ -6,7 +6,7 @@
 
 - **只读运行时与通用低权用户**：JDK 复制至 `/opt/jdk`（`root:root` 只读，禁止运行期篡改），默认以非 root 通用用户 `appuser:appgroup`（UID/GID `10001:10001`，`/usr/sbin/nologin`）运行。
 - **读写分离目录布局**：预创建 `/opt/app`、`/opt/app/config`（`root:root` `0755` 只读），以及 `/opt/app/data`、`/opt/app/logs`、`/opt/app/tmp`（`10001:10001` `0750` 可写），天然适配 `--read-only` / `readOnlyRootFilesystem: true`。
-- **信号转发与排障工具**：内置 `/usr/bin/tini` 作为默认 `ENTRYPOINT ["/usr/bin/tini", "--", "java"]`，精确转发 `SIGTERM`（优雅停机）与 `SIGQUIT`（线程抓栈）；预装 `curl` 供容器内就绪探针调用。
+- **信号转发与排障工具**：内置 `/usr/bin/tini` 作为通用入口 `ENTRYPOINT ["/usr/bin/tini", "--"]`（默认 `CMD ["java", "-version"]`），便于下游按需直传启动脚本或命令参数，精确转发 `SIGTERM`（优雅停机）与 `SIGQUIT`（线程抓栈）；预装 `curl` 供容器内就绪探针调用。
 - **中文区域与字体支持**：默认固化 `TZ=Asia/Shanghai`、`LANG=zh_CN.UTF-8`、`LC_ALL=zh_CN.UTF-8`、`XDG_CACHE_HOME=/tmp/.cache`，内置 `fonts-dejavu-core` 与 `fonts-wqy-microhei` 并刷新 Fontconfig 缓存。
 - **权限面收敛**：构建末尾全盘剥离 `SUID`/`SGID` 特权位，不在基础运行镜像中注入 `JAVA_TOOL_OPTIONS`。
 

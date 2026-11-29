@@ -19,16 +19,18 @@ BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE:-ghcr.io/atengk/nginx-unprivileged:1.30-alp
 TARGET_STACK="all"
 SKIP_DOCKER="false"
 SKIP_COMPOSE="false"
+SKIP_ARTIFACT="false"
 PRUNE_IMAGES="false"
 
 usage() {
   cat <<'EOF'
-用法：verify-containers.sh [--stack spring-boot-jar|vue3-pnpm|all] [--skip-docker] [--skip-compose] [--prune-images]
+用法：verify-containers.sh [--stack spring-boot-jar|vue3-pnpm|all] [--skip-docker] [--skip-compose] [--skip-artifact] [--prune-images]
 
 选项：
   --stack <栈名>    指定验证的技术栈（默认：all）
   --skip-docker     跳过单容器 docker build/run 验证
   --skip-compose    跳过 docker compose 编排验证
+  --skip-artifact   跳过产物构建（Dockerfile.artifact 与 Compose DOCKERFILE 切换）验证
   --prune-images    验证结束后删除本次构建的测试镜像（默认保留供后续 Trivy 扫描）
 EOF
 }
@@ -85,6 +87,10 @@ while [[ "$#" -gt 0 ]]; do
       SKIP_COMPOSE="true"
       shift
       ;;
+    --skip-artifact)
+      SKIP_ARTIFACT="true"
+      shift
+      ;;
     --prune-images)
       PRUNE_IMAGES="true"
       shift
@@ -122,6 +128,8 @@ require_docker_tools() {
     log_error "未找到 curl 命令"
     exit 1
   fi
+
+  export DOCKER_BUILDKIT=1
 
   # 绑定当前宿主机 Docker Context 对应的本地驱动，避免外部活跃的 docker-container builder 隔离本地基础运行镜像
   if [[ -z "${BUILDX_BUILDER:-}" ]]; then
@@ -320,9 +328,7 @@ build_spring_boot_image() {
   if [[ -n "${BASE_IMAGE_REGISTRY:-}" ]]; then
     args+=(--build-arg "BASE_IMAGE_REGISTRY=${BASE_IMAGE_REGISTRY}")
   fi
-  if [[ "${tier}" != "quickstart" ]]; then
-    args+=(--build-arg "BASE_JRE_IMAGE=${BASE_JRE_IMAGE}")
-  fi
+  args+=(--build-arg "BASE_JRE_IMAGE=${BASE_JRE_IMAGE}")
   if [[ -n "${MAVEN_MIRROR_URL:-}" ]]; then
     args+=(--build-arg "MAVEN_MIRROR_URL=${MAVEN_MIRROR_URL}")
   fi
@@ -462,13 +468,14 @@ verify_spring_boot_running_instance() {
 
 verify_spring_boot_docker_tier() {
   local tier="$1"
-  local image="ghcr.io/atengk/spring-boot-jar:${tier}"
+  local image="${2:-ghcr.io/atengk/spring-boot-jar:${tier}}"
+  local tag_prefix="${3:-docker}"
   local env_file="${REPO_ROOT}/templates/spring-boot-jar/deploy/docker/${tier}/.env.example"
-  local cname="dt-verify-sb-${tier}-$$"
+  local cname="dt-verify-sb-${tag_prefix}-${tier}-$$"
   local port=""
   local mgmt_port=""
-  local body_file="${WORK_TMP}/sb-docker-${tier}.body"
-  local hdr_file="${WORK_TMP}/sb-docker-${tier}.hdr"
+  local body_file="${WORK_TMP}/sb-${tag_prefix}-${tier}.body"
+  local hdr_file="${WORK_TMP}/sb-${tag_prefix}-${tier}.hdr"
   local run_args=(run -d --name "${cname}")
 
   port="$(pick_free_port)"
@@ -497,11 +504,12 @@ verify_spring_boot_docker_tier() {
   verify_spring_boot_running_instance "docker" "${tier}" "${cname}" "${port}" "${mgmt_port}" "${body_file}" "${hdr_file}"
 
   remove_container "${cname}"
-  log_pass "Spring Boot 3 Docker 容器契约实测通过 [${tier}]"
+  log_pass "Spring Boot 3 ${tag_prefix} 容器契约实测通过 [${tier}]"
 }
 
 verify_spring_boot_compose_tier() {
   local tier="$1"
+  local dockerfile_name="${2:-Dockerfile}"
   local compose_dir="${REPO_ROOT}/templates/spring-boot-jar/deploy/compose/${tier}"
   local compose_file="${compose_dir}/compose.yaml"
   local env_file="${compose_dir}/.env.example"
@@ -515,9 +523,11 @@ verify_spring_boot_compose_tier() {
   ACTIVE_COMPOSE_FILES+=("${compose_file}")
 
   APP_PORT="${port}" APP_VERSION="${APP_VERSION:-0.1.0-ci}" BASE_JRE_IMAGE="${BASE_JRE_IMAGE}" \
+    DOCKERFILE="${dockerfile_name}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" config >/dev/null
 
   APP_PORT="${port}" APP_VERSION="${APP_VERSION:-0.1.0-ci}" BASE_JRE_IMAGE="${BASE_JRE_IMAGE}" \
+    DOCKERFILE="${dockerfile_name}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" up -d --build
 
   local cid=""
@@ -526,7 +536,7 @@ verify_spring_boot_compose_tier() {
   verify_spring_boot_running_instance "compose" "${tier}" "${cid}" "${port}" "" "${body_file}" "${hdr_file}"
 
   compose_down "${proj}" "${compose_file}"
-  log_pass "Spring Boot 3 Compose 编排契约实测通过 [${tier}]"
+  log_pass "Spring Boot 3 Compose 编排契约实测通过 [${tier}/${dockerfile_name}]"
 }
 
 build_vue3_image() {
@@ -544,9 +554,7 @@ build_vue3_image() {
   if [[ -n "${BASE_IMAGE_REGISTRY:-}" ]]; then
     args+=(--build-arg "BASE_IMAGE_REGISTRY=${BASE_IMAGE_REGISTRY}")
   fi
-  if [[ "${tier}" != "quickstart" ]]; then
-    args+=(--build-arg "BASE_NGINX_IMAGE=${BASE_NGINX_IMAGE}")
-  fi
+  args+=(--build-arg "BASE_NGINX_IMAGE=${BASE_NGINX_IMAGE}")
   if [[ -n "${PNPM_REGISTRY:-}" ]]; then
     args+=(--build-arg "PNPM_REGISTRY=${PNPM_REGISTRY}")
   fi
@@ -658,19 +666,20 @@ verify_vue3_running_instance() {
 
 verify_vue3_docker_tier() {
   local tier="$1"
-  local image="ghcr.io/atengk/vue3-pnpm:${tier}"
-  local cname="dt-verify-vue-${tier}-$$"
+  local image="${2:-ghcr.io/atengk/vue3-pnpm:${tier}}"
+  local tag_prefix="${3:-docker}"
+  local cname="dt-verify-vue-${tag_prefix}-${tier}-$$"
   local port=""
   local api_url="https://api-${tier}.ci.example.com/v1"
-  local body_file="${WORK_TMP}/vue-docker-${tier}.body"
-  local hdr_file="${WORK_TMP}/vue-docker-${tier}.hdr"
+  local body_file="${WORK_TMP}/vue-${tag_prefix}-${tier}.body"
+  local hdr_file="${WORK_TMP}/vue-${tag_prefix}-${tier}.hdr"
   local run_args=(run -d --name "${cname}")
   local expect_omitted_version="false"
 
   port="$(pick_free_port)"
 
   if [[ "${tier}" == "quickstart" ]]; then
-    run_args+=(-p "127.0.0.1:${port}:80")
+    run_args+=(-p "127.0.0.1:${port}:8080")
   else
     expect_omitted_version="true"
     run_args+=(-p "127.0.0.1:${port}:8080")
@@ -699,11 +708,12 @@ verify_vue3_docker_tier() {
   verify_vue3_running_instance "docker" "${tier}" "${cname}" "${port}" "${api_url}" "${body_file}" "${hdr_file}" "${expect_omitted_version}"
 
   remove_container "${cname}"
-  log_pass "Vue 3 Docker 容器契约实测通过 [${tier}]"
+  log_pass "Vue 3 ${tag_prefix} 容器契约实测通过 [${tier}]"
 }
 
 verify_vue3_compose_tier() {
   local tier="$1"
+  local dockerfile_name="${2:-Dockerfile}"
   local compose_dir="${REPO_ROOT}/templates/vue3-pnpm/deploy/compose/${tier}"
   local compose_file="${compose_dir}/compose.yaml"
   local env_file="${compose_dir}/.env.example"
@@ -723,10 +733,12 @@ verify_vue3_compose_tier() {
   ACTIVE_COMPOSE_PROJECTS+=("${proj}")
   ACTIVE_COMPOSE_FILES+=("${compose_file}")
 
-  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE}" \
+  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" \
+    BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE}" DOCKERFILE="${dockerfile_name}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" config >/dev/null
 
-  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE}" \
+  APP_PORT="${port}" APP_VERSION="${runtime_app_version}" APP_API_BASE_URL="${api_url}" \
+    BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE}" DOCKERFILE="${dockerfile_name}" \
     docker compose -p "${proj}" -f "${compose_file}" --env-file "${env_file}" up -d --build
 
   local cid=""
@@ -735,14 +747,96 @@ verify_vue3_compose_tier() {
   verify_vue3_running_instance "compose" "${tier}" "${cid}" "${port}" "${api_url}" "${body_file}" "${hdr_file}" "${expect_omitted_version}"
 
   compose_down "${proj}" "${compose_file}"
-  log_pass "Vue 3 Compose 编排契约实测通过 [${tier}]"
+  log_pass "Vue 3 Compose 编排契约实测通过 [${tier}/${dockerfile_name}]"
+}
+
+ensure_prebuilt_artifact() {
+  local stack="$1"
+  if [[ "${stack}" == "spring-boot-jar" ]]; then
+    local jar_file="${REPO_ROOT}/templates/spring-boot-jar/app/target/app.jar"
+    if [[ ! -f "${jar_file}" || ! -s "${jar_file}" ]]; then
+      if ! command -v mvn >/dev/null 2>&1; then
+        log_error "未找到预构建 Jar 且缺少 mvn 命令，无法准备产物构建测试包：${jar_file}"
+        return 1
+      fi
+      log_info "未检测到预构建 Jar，执行 Maven 打包以准备产物构建验收..."
+      mvn -B -ntp -f "${REPO_ROOT}/templates/spring-boot-jar/app/pom.xml" -DskipTests package "-Dapp.version=${APP_VERSION:-0.1.0-ci}"
+    fi
+  else
+    local app_dir="${REPO_ROOT}/templates/vue3-pnpm/app"
+    if [[ ! -f "${app_dir}/dist/index.html" ]]; then
+      if ! command -v pnpm >/dev/null 2>&1; then
+        log_error "未找到预构建静态产物且缺少 pnpm 命令，无法准备产物构建测试包：${app_dir}/dist"
+        return 1
+      fi
+      if [[ ! -d "${app_dir}/node_modules" || ! -e "${app_dir}/node_modules/.bin/vite" ]]; then
+        if [[ -n "${PNPM_REGISTRY:-}" ]]; then
+          pnpm --dir "${app_dir}" install --frozen-lockfile --registry="${PNPM_REGISTRY}"
+        else
+          pnpm --dir "${app_dir}" install --frozen-lockfile
+        fi
+      fi
+      log_info "未检测到预构建 dist/，执行 Vite 打包以准备产物构建验收..."
+      VITE_APP_VERSION="${APP_VERSION:-1.0.0-ci}" pnpm --dir "${app_dir}" build
+    fi
+  fi
+}
+
+build_spring_boot_artifact_image() {
+  local tier="$1"
+  local image="ghcr.io/atengk/spring-boot-jar:${tier}-artifact"
+  local dockerfile="${REPO_ROOT}/templates/spring-boot-jar/deploy/docker/${tier}/Dockerfile.artifact"
+  local context="${REPO_ROOT}/templates/spring-boot-jar"
+
+  log_info "产物构建 Spring Boot 3 镜像 [${tier}] -> ${image}"
+  docker build \
+    -f "${dockerfile}" \
+    --build-arg "BASE_JRE_IMAGE=${BASE_JRE_IMAGE}" \
+    --build-arg "JAR_PATH=app/target/app.jar" \
+    -t "${image}" \
+    "${context}"
+  BUILT_IMAGES+=("${image}")
+}
+
+build_vue3_artifact_image() {
+  local tier="$1"
+  local image="ghcr.io/atengk/vue3-pnpm:${tier}-artifact"
+  local dockerfile="${REPO_ROOT}/templates/vue3-pnpm/deploy/docker/${tier}/Dockerfile.artifact"
+  local context="${REPO_ROOT}/templates/vue3-pnpm"
+
+  log_info "产物构建 Vue 3 镜像 [${tier}] -> ${image}"
+  docker build \
+    -f "${dockerfile}" \
+    --build-arg "BASE_NGINX_IMAGE=${BASE_NGINX_IMAGE}" \
+    --build-arg "DIST_DIR=app/dist" \
+    -t "${image}" \
+    "${context}"
+  BUILT_IMAGES+=("${image}")
+}
+
+verify_compose_artifact_switch() {
+  local stack="$1"
+  local tier=""
+  for tier in quickstart hardened; do
+    local compose_dir="${REPO_ROOT}/templates/${stack}/deploy/compose/${tier}"
+    DOCKERFILE="Dockerfile.artifact" \
+    BASE_JRE_IMAGE="${BASE_JRE_IMAGE}" \
+    BASE_NGINX_IMAGE="${BASE_NGINX_IMAGE}" \
+      docker compose -f "${compose_dir}/compose.yaml" --env-file "${compose_dir}/.env.example" config >/dev/null
+  done
+
+  if [[ "${stack}" == "spring-boot-jar" ]]; then
+    verify_spring_boot_compose_tier "production" "Dockerfile.artifact"
+  else
+    verify_vue3_compose_tier "production" "Dockerfile.artifact"
+  fi
 }
 
 run_stack_suite() {
   local stack="$1"
   local tier=""
 
-  if [[ "${SKIP_DOCKER}" != "true" || "${SKIP_COMPOSE}" != "true" ]]; then
+  if [[ "${SKIP_DOCKER}" != "true" || "${SKIP_COMPOSE}" != "true" || "${SKIP_ARTIFACT}" != "true" ]]; then
     if [[ "${stack}" == "spring-boot-jar" ]]; then
       build_and_verify_base_image "openjdk21-jre"
     else
@@ -769,6 +863,22 @@ run_stack_suite() {
       fi
     fi
   done
+
+  if [[ "${SKIP_ARTIFACT}" != "true" ]]; then
+    ensure_prebuilt_artifact "${stack}"
+    for tier in quickstart production hardened; do
+      if [[ "${stack}" == "spring-boot-jar" ]]; then
+        build_spring_boot_artifact_image "${tier}"
+        verify_spring_boot_docker_tier "${tier}" "ghcr.io/atengk/spring-boot-jar:${tier}-artifact" "artifact"
+      else
+        build_vue3_artifact_image "${tier}"
+        verify_vue3_docker_tier "${tier}" "ghcr.io/atengk/vue3-pnpm:${tier}-artifact" "artifact"
+      fi
+    done
+    if [[ "${SKIP_COMPOSE}" != "true" ]]; then
+      verify_compose_artifact_switch "${stack}"
+    fi
+  fi
 }
 
 main() {

@@ -187,6 +187,10 @@ verify_image() {
     --security-opt=no-new-privileges:true \
     "${FULL_IMAGE}" -c 'set -eu; test -w /opt/app/tmp; java -version >/dev/null 2>&1; fc_err="$(fc-list :lang=zh 2>&1 >/dev/null)"; test -z "${fc_err}"'
 
+  local default_entry_out=""
+  default_entry_out="$(docker run --rm "${FULL_IMAGE}" 2>&1)"
+  grep -qE '"21\.' <<< "${default_entry_out}"
+
   local img_ver=""
   local img_base=""
   img_ver="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "${FULL_IMAGE}")"

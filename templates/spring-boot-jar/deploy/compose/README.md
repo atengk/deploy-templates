@@ -22,20 +22,20 @@ deploy/compose/
 
 | 能力维度 | [`quickstart`](./quickstart/compose.yaml)（快速级） | [`production`](./production/compose.yaml)（生产级） | [`hardened`](./hardened/compose.yaml)（企业加固级） |
 | :--- | :--- | :--- | :--- |
-| **镜像坐标与构建复用** | `ghcr.io/atengk/spring-boot-jar:quickstart`<br>上下文 `../../..`，复用 `deploy/docker/quickstart/Dockerfile` | `ghcr.io/atengk/spring-boot-jar:production`<br>上下文 `../../..`，复用 `deploy/docker/production/Dockerfile` | `ghcr.io/atengk/spring-boot-jar:hardened`<br>上下文 `../../..`，复用 `deploy/docker/hardened/Dockerfile` |
-| **基础运行镜像** | 直连官方 `eclipse-temurin:21-jre-noble` | `ghcr.io/atengk/openjdk21-jre:21-bookworm`（可通过 `BASE_JRE_IMAGE` 覆盖） | `ghcr.io/atengk/openjdk21-jre:21-bookworm`（可通过 `BASE_JRE_IMAGE` 覆盖） |
-| **运行用户权限** | 镜像默认用户 | 显式声明 `user: "10001:10001"`（通用低权限用户） | 显式声明 `user: "10001:10001"`（通用低权限用户 + 全只读应用层） |
+| **镜像坐标与构建复用** | `ghcr.io/atengk/spring-boot-jar:quickstart`<br>上下文 `../../..`，支持 `DOCKERFILE` 切换 `Dockerfile` / `Dockerfile.artifact` | `ghcr.io/atengk/spring-boot-jar:production`<br>上下文 `../../..`，支持 `DOCKERFILE` 切换 `Dockerfile` / `Dockerfile.artifact` | `ghcr.io/atengk/spring-boot-jar:hardened`<br>上下文 `../../..`，支持 `DOCKERFILE` 切换 `Dockerfile` / `Dockerfile.artifact` |
+| **基础运行镜像** | `ghcr.io/atengk/openjdk21-jre:21-bookworm`（可通过 `BASE_JRE_IMAGE` 覆盖） | `ghcr.io/atengk/openjdk21-jre:21-bookworm`（可通过 `BASE_JRE_IMAGE` 覆盖） | `ghcr.io/atengk/openjdk21-jre:21-bookworm`（可通过 `BASE_JRE_IMAGE` 覆盖） |
+| **运行用户权限** | 通用低权用户 `10001:10001` | 显式声明 `user: "10001:10001"`（通用低权限用户） | 显式声明 `user: "10001:10001"`（通用低权限用户 + 全只读应用层） |
 | **端口映射与管理隔离** | 单端口映射 `${APP_PORT:-8080}:${SERVER_PORT:-8080}`，业务与 Actuator 共用 `8080` | 仅对外映射业务端口 `8080`，管理端口 `8081` 隔离在容器内部不暴露至宿主机公网 | 仅对外映射业务端口 `8080`，管理端口 `8081` 隔离在容器内部不暴露至宿主机公网 |
-| **入口与容器健康检查** | 原生 `java -jar`，`curl` 探测 `8080/actuator/health` | `tini` + `entrypoint.sh`（支持 `DEBUG_ENABLED`），`curl` 探测 `8081/actuator/health/readiness` | `tini` + 加固 `entrypoint.sh`（强制禁用 JDWP），`curl` 探测 `8081/actuator/health/readiness` |
+| **入口与容器健康检查** | `tini` 启动 `java -jar`，`curl` 探测 `8080/actuator/health` | `tini` + `entrypoint.sh`（支持 `DEBUG_ENABLED`），`curl` 探测 `8081/actuator/health/readiness` | `tini` + 加固 `entrypoint.sh`（强制禁用 JDWP），`curl` 探测 `8081/actuator/health/readiness` |
 | **重启与优雅停机** | 不配置自动重启与额外停机宽限 | `restart: unless-stopped`、`stop_grace_period: 30s`（覆盖应用 20 秒优雅关闭期） | `restart: unless-stopped`、`stop_grace_period: 30s`（覆盖应用 20 秒优雅关闭期） |
 | **资源限额与日志滚动** | 不限制资源与日志体积 | `mem_limit: 512m`、`cpus: 1.0`、`pids_limit: 256`；`json-file` 日志 `10m × 5` | `mem_limit: 512m`、`cpus: 1.0`、`pids_limit: 256`；`json-file` 日志 `10m × 5` |
 | **只读与读写分离挂载** | 默认可写根文件系统 | 延续非 root 与 `/opt/app/tmp/tomcat` 临时目录约定 | `read_only: true`、`/tmp` 与 `/opt/app/tmp` `tmpfs`、`/opt/app/{logs,data}` 具名卷（附宿主机绑定注释）、`cap_drop: ALL`、`no-new-privileges:true` |
 
 ## 本地构建与拉取 GHCR 命令
 
-进入目标交付等级目录（`quickstart`、`production` 或 `hardened`）后，既可直接复用同等级 `Dockerfile` 基于本地源码构建启动，也可直接拉取 GHCR 已发布镜像运行。
+进入目标交付等级目录（`quickstart`、`production` 或 `hardened`）后，既可直接复用同等级 `Dockerfile`（**源码构建**）或切换 `DOCKERFILE=Dockerfile.artifact`（**产物构建**）启动，也可直接拉取 GHCR 已发布镜像运行；若本地尚无自建基础镜像，请先在仓库根目录执行 `bash base-images/openjdk21-jre/build.sh`。
 
-### 1. 配置语法校验与本地构建启动
+### 1. 配置语法校验与本地构建启动（含源码构建与产物构建切换）
 
 ```bash
 cd templates/spring-boot-jar/deploy/compose/production
@@ -43,8 +43,13 @@ cd templates/spring-boot-jar/deploy/compose/production
 # 校验 Compose 编排语法与环境变量插值结果
 docker compose --env-file .env.example config
 
-# 使用官方上游源本地构建并后台启动（含等待健康检查变绿）
+# 默认源码构建并后台启动（含等待健康检查变绿）
 docker compose --env-file .env.example up -d --build --wait
+
+# 产物构建一键切换（前置已在 app/target/app.jar 打包好 Jar，秒级装配）
+DOCKERFILE=Dockerfile.artifact docker compose --env-file .env.example up -d --build --wait
+# 若 Jar 位于其他路径（如 target/my.jar）：
+# DOCKERFILE=Dockerfile.artifact JAR_PATH=target/my.jar docker compose --env-file .env.example up -d --build --wait
 
 # 国内网络环境下通过构建参数切换构建镜像代理、自建基础运行镜像与 Maven 镜像加速源
 BASE_IMAGE_REGISTRY=docker.m.daocloud.io \
@@ -126,8 +131,8 @@ docker compose down -v
 
 将本模板引入自有 Spring Boot 3 项目时，请按以下清单逐项核对改造：
 
-1. **拷贝目标交付等级目录及构建文件**：选定目标**交付等级**（如 `production` 或 `hardened`），将该等级的 `compose.yaml`、`.env.example` 与同等级 [`../docker/`](../docker/README.md) 目录下的 `Dockerfile`、`.dockerignore`（及 `entrypoint.sh`）一并拷贝至自有项目。
-2. **调整 `build.context` 与 `build.dockerfile` 路径**：本仓库中 `compose.yaml` 的 `build.context` 指向 `../../..`（`templates/spring-boot-jar/`），`build.dockerfile` 指向 `deploy/docker/<tier>/Dockerfile`。迁移至自有独立项目根目录后，请调整为 `context: .` 与 `dockerfile: Dockerfile`（并同步移除 `Dockerfile` 中 `app/` 与 `deploy/docker/<tier>/` 前缀）。
+1. **拷贝目标交付等级目录及构建文件**：选定目标**交付等级**（如 `production` 或 `hardened`），将该等级的 `compose.yaml`、`.env.example` 与同等级 [`../docker/`](../docker/README.md) 目录下的 `Dockerfile`（及按需拷贝 `Dockerfile.artifact` / `Dockerfile.artifact.dockerignore`）、`.dockerignore` 与 `entrypoint.sh` 一并拷贝至自有项目。
+2. **调整 `build.context` 与 `build.dockerfile` 路径**：本仓库中 `compose.yaml` 的 `build.context` 指向 `../../..`（`templates/spring-boot-jar/`），`build.dockerfile` 指向 `deploy/docker/<tier>/${DOCKERFILE:-Dockerfile}`。迁移至自有独立项目根目录后，请调整为 `context: .` 与 `dockerfile: ${DOCKERFILE:-Dockerfile}`（并同步移除 `Dockerfile*` 中 `app/` 与 `deploy/docker/<tier>/` 前缀）。
 3. **对齐 Actuator 与管理端口契约**：确保 `application.yml` 启用了 `management.endpoint.health.probes.enabled=true`、`server.shutdown=graceful` 且未写死 `management.server.port`，`TOMCAT_BASEDIR` 指向 `/opt/app/tmp/tomcat`。
 4. **替换私有镜像仓库与锁定不可变标识**：将 `compose.yaml` 中的 `image:` 与 `BASE_JRE_IMAGE` 替换为企业私有镜像仓库地址；在 `hardened` 正式上线前，务必将浮动标签 `:hardened` 替换为不可变版本号标签（如 `:1.0.0-hardened`）或镜像 Digest（`@sha256:...`）。
 5. **规划持久化卷与外部有状态依赖**：遵循**单应用交付**原则，通过 `.env` 注入外部数据库、缓存与 `OTEL_EXPORTER_OTLP_ENDPOINT`；若需在宿主机直接查看 `hardened` 的 GC 日志或 HeapDump，可按 `compose.yaml` 注释切换为绑定挂载并执行 `sudo chown -R 10001:10001 ./logs ./data`。

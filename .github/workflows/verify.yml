@@ -102,6 +102,21 @@ jobs:
         with:
           dockerfile: templates/spring-boot-jar/deploy/docker/hardened/Dockerfile
 
+      - name: Hadolint 静态检查（quickstart Dockerfile.artifact）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile.artifact
+
+      - name: Hadolint 静态检查（production Dockerfile.artifact）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: templates/spring-boot-jar/deploy/docker/production/Dockerfile.artifact
+
+      - name: Hadolint 静态检查（hardened Dockerfile.artifact）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact
+
       - name: 构建基础运行镜像并实测三级 Docker 与 Compose 容器契约
         env:
           APP_VERSION: ${{ inputs.app_version }}
@@ -181,6 +196,21 @@ jobs:
         uses: hadolint/hadolint-action@v3.1.0
         with:
           dockerfile: templates/vue3-pnpm/deploy/docker/hardened/Dockerfile
+
+      - name: Hadolint 静态检查（quickstart Dockerfile.artifact）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile.artifact
+
+      - name: Hadolint 静态检查（production Dockerfile.artifact）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: templates/vue3-pnpm/deploy/docker/production/Dockerfile.artifact
+
+      - name: Hadolint 静态检查（hardened Dockerfile.artifact）
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: templates/vue3-pnpm/deploy/docker/hardened/Dockerfile.artifact
 
       - name: 构建基础运行镜像并实测三级 Docker 与 Compose 容器契约
         env:

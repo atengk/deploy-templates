@@ -1,0 +1,61 @@
+# 生产级（production）产物构建 Dockerfile：接收外部预构建 Jar，在自建 JRE 底座内完成分层解包并装配 entrypoint.sh
+ARG BASE_JRE_IMAGE=ghcr.io/atengk/openjdk21-jre:21-bookworm
+
+# 阶段 1：复用同一 JRE 底座执行 jarmode=tools 分层解包，无需引入 Maven/JDK 工具镜像
+# hadolint ignore=DL3006
+FROM ${BASE_JRE_IMAGE} AS extractor
+
+# 可按项目结构覆盖 Jar 路径（例如 target/app.jar 或 build/libs/app.jar）
+ARG JAR_PATH=app/target/app.jar
+
+USER root
+
+WORKDIR /extract
+
+COPY ${JAR_PATH} /extract/app.jar
+
+RUN set -eu; \
+    java -Djarmode=tools -jar /extract/app.jar extract --layers --destination /extract/layers; \
+    chmod -R a+rX /extract/layers
+
+# 阶段 2：继承自建加固版 OpenJDK 21 JRE 基础运行镜像（内置非 root 10001、tini、curl、中文区域与读写分离目录）
+# hadolint ignore=DL3006
+FROM ${BASE_JRE_IMAGE}
+
+LABEL org.opencontainers.image.title="spring-boot-jar-production-artifact" \
+      org.opencontainers.image.description="Spring Boot 3 生产级产物构建镜像（自建 JRE 底座、分层解包、tini + entrypoint.sh、8081 管理端口隔离）" \
+      org.opencontainers.image.licenses="MIT"
+
+WORKDIR /opt/app
+
+# 按变更频率由低到高依次复制分层产物，归属 root:root 防止运行用户篡改
+COPY --from=extractor --chown=root:root /extract/layers/dependencies/ ./
+COPY --from=extractor --chown=root:root /extract/layers/spring-boot-loader/ ./
+COPY --from=extractor --chown=root:root /extract/layers/snapshot-dependencies/ ./
+COPY --from=extractor --chown=root:root /extract/layers/application/ ./
+
+# 拷贝容器通用启动入口脚本
+COPY --chown=root:root --chmod=0755 deploy/docker/production/entrypoint.sh /opt/app/entrypoint.sh
+
+ENV SERVER_PORT=8080 \
+    MANAGEMENT_SERVER_PORT=8081 \
+    TOMCAT_BASEDIR=/opt/app/tmp/tomcat \
+    SPRING_CONFIG_ADDITIONAL_LOCATION="optional:file:/opt/app/config/" \
+    DEFAULT_JVM_OPTS="-XX:+UseContainerSupport -XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai -Djava.security.egd=file:/dev/./urandom" \
+    JAVA_AGENT_OPTS="" \
+    JAVA_OPTS="" \
+    APP_OPTS="" \
+    GC_LOG_ENABLED="true" \
+    OOM_DUMP_ENABLED="true" \
+    DEBUG_ENABLED="false"
+
+USER 10001:10001
+
+EXPOSE 8080 8081
+
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+    CMD curl -fsS --max-time 3 "http://127.0.0.1:${MANAGEMENT_SERVER_PORT:-8081}/actuator/health/readiness" || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/app/entrypoint.sh"]

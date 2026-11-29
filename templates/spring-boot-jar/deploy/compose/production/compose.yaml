@@ -5,12 +5,13 @@ services:
     image: ghcr.io/atengk/spring-boot-jar:production
     build:
       context: ../../..
-      dockerfile: deploy/docker/production/Dockerfile
+      dockerfile: deploy/docker/production/${DOCKERFILE:-Dockerfile}
       args:
         BASE_IMAGE_REGISTRY: ${BASE_IMAGE_REGISTRY:-docker.io}
         BASE_JRE_IMAGE: ${BASE_JRE_IMAGE:-ghcr.io/atengk/openjdk21-jre:21-bookworm}
         MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:-}
         APP_VERSION: ${APP_VERSION:-0.1.0-SNAPSHOT}
+        JAR_PATH: ${JAR_PATH:-app/target/app.jar}
     restart: unless-stopped
     user: "10001:10001"
     ports:

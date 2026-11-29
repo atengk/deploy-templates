@@ -1,0 +1,24 @@
+# 生产级（production）产物构建 Dockerfile：直接接收外部预构建 dist/ 静态产物，继承自建 Nginx 基础运行镜像与运行时配置注入
+ARG BASE_NGINX_IMAGE=ghcr.io/atengk/nginx-unprivileged:1.30-alpine
+
+# hadolint ignore=DL3006
+FROM ${BASE_NGINX_IMAGE}
+
+# 可按项目结构覆盖静态产物目录（例如 app/dist 或 dist）
+ARG DIST_DIR=app/dist
+
+USER root
+
+COPY deploy/docker/production/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=0755 deploy/docker/production/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chown=101:101 ${DIST_DIR} /usr/share/nginx/html
+
+USER 101
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["nginx", "-g", "daemon off;"]

@@ -104,4 +104,6 @@ USER ${UID}:${GID}
 
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/usr/bin/tini", "--", "java"]
+ENTRYPOINT ["/usr/bin/tini", "--"]
+
+CMD ["java", "-version"]

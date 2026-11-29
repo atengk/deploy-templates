@@ -16,3 +16,7 @@ status: accepted
 
 - 下游应用镜像层更薄、底座升级更集中，双技术栈在 `production` 与 `hardened` 均具备完整容器启动入口脚本能力，且不再依赖 `gcr.io` 镜像源。
 - `spring-boot-jar` 的 `hardened` 镜像不再具备“零 Shell”属性，需要通过剥离 SUID/SGID、只读代码层、只读根文件系统、`cap_drop: ALL`、禁用远程调试与持续 Trivy 扫描来守住安全加固基线；基础运行镜像需正式纳入 CI 验收与发版流水线。
+
+## 后续演进与修订（Superseded Aspects）
+
+- 参见 [ADR-0008：全三级统一基础运行镜像与双构建形态](./0008-unified-base-images-and-artifact-dockerfiles.md)：自 ADR-0008 起，两栈 `quickstart` **交付等级**已从直连官方镜像统一迁移为继承自建**基础运行镜像**；同时在保持默认 `Dockerfile`（**源码构建**）基础上，新增配套的 `Dockerfile.artifact`（**产物构建**）与 `Dockerfile.artifact.dockerignore` 以覆盖前置预构建流水线场景。

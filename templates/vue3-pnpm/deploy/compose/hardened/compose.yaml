@@ -6,12 +6,13 @@ services:
     image: ghcr.io/atengk/vue3-pnpm:hardened
     build:
       context: ../../..
-      dockerfile: deploy/docker/hardened/Dockerfile
+      dockerfile: deploy/docker/hardened/${DOCKERFILE:-Dockerfile}
       args:
         BASE_IMAGE_REGISTRY: ${BASE_IMAGE_REGISTRY:-docker.io}
         BASE_NGINX_IMAGE: ${BASE_NGINX_IMAGE:-ghcr.io/atengk/nginx-unprivileged:1.30-alpine}
         PNPM_REGISTRY: ${PNPM_REGISTRY:-https://registry.npmjs.org}
         APP_VERSION: ${APP_VERSION:-0.0.0-dev}
+        DIST_DIR: ${DIST_DIR:-app/dist}
     restart: unless-stopped
     user: "101:101"
     read_only: true

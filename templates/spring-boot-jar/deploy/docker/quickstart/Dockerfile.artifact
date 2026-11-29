@@ -1,0 +1,27 @@
+# 快速级（quickstart）产物构建 Dockerfile：直接接收外部预构建 Jar，继承自建 JRE 基础运行镜像并单端口 8080 运行
+ARG BASE_JRE_IMAGE=ghcr.io/atengk/openjdk21-jre:21-bookworm
+
+# hadolint ignore=DL3006
+FROM ${BASE_JRE_IMAGE}
+
+# 可按项目结构覆盖 Jar 路径（例如 target/app.jar 或 build/libs/app.jar）
+ARG JAR_PATH=app/target/app.jar
+
+LABEL org.opencontainers.image.title="spring-boot-jar-quickstart-artifact" \
+      org.opencontainers.image.description="Spring Boot 3 快速级产物构建镜像（自建 JRE 底座、非 root 10001、单端口 8080）" \
+      org.opencontainers.image.licenses="MIT"
+
+ENV SERVER_PORT=8080
+
+WORKDIR /opt/app
+
+COPY --chown=root:root --chmod=0444 ${JAR_PATH} /opt/app/app.jar
+
+USER 10001:10001
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${SERVER_PORT:-8080}/actuator/health" || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "java", "-jar", "/opt/app/app.jar"]

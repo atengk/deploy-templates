@@ -77,8 +77,8 @@ SERVER_PORT=8080 MANAGEMENT_SERVER_PORT=8081 java -jar templates/spring-boot-jar
 
 | 部署载体 | 载体目录 | 说明文档 | 交付状态 |
 | :--- | :--- | :--- | :--- |
-| **Docker** | `deploy/docker/` | [Docker 部署载体说明](./deploy/docker/README.md) | 已就绪（`production` / `hardened` 继承 `openjdk21-jre` + `entrypoint.sh`） |
-| **Docker Compose** | `deploy/compose/` | [Docker Compose 部署载体说明](./deploy/compose/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |
+| **Docker** | `deploy/docker/` | [Docker 部署载体说明](./deploy/docker/README.md) | 已就绪（全三级继承 `openjdk21-jre`，同时提供 `Dockerfile` 与 `Dockerfile.artifact`） |
+| **Docker Compose** | `deploy/compose/` | [Docker Compose 部署载体说明](./deploy/compose/README.md) | 已就绪（支持源码构建与 `DOCKERFILE=Dockerfile.artifact` 切换产物构建） |
 | **`systemd` 托管（`systemd`）** | `deploy/systemd/` | [`systemd` 托管部署载体说明](./deploy/systemd/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |
 | **Shell 脚本托管（`shell`）** | `deploy/shell/` | [Shell 脚本托管部署载体说明](./deploy/shell/README.md) | 已就绪（免 `root` 单根目录 `app.sh` 与发布回滚） |
 | **Kubernetes** | `deploy/kubernetes/` | [Kubernetes 部署载体说明](./deploy/kubernetes/README.md) | 已就绪（含 `quickstart` / `production` / `hardened`） |

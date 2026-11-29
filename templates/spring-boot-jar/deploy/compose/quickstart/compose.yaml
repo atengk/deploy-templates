@@ -4,11 +4,13 @@ services:
     image: ghcr.io/atengk/spring-boot-jar:quickstart
     build:
       context: ../../..
-      dockerfile: deploy/docker/quickstart/Dockerfile
+      dockerfile: deploy/docker/quickstart/${DOCKERFILE:-Dockerfile}
       args:
         BASE_IMAGE_REGISTRY: ${BASE_IMAGE_REGISTRY:-docker.io}
+        BASE_JRE_IMAGE: ${BASE_JRE_IMAGE:-ghcr.io/atengk/openjdk21-jre:21-bookworm}
         MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:-}
         APP_VERSION: ${APP_VERSION:-0.1.0-SNAPSHOT}
+        JAR_PATH: ${JAR_PATH:-app/target/app.jar}
     ports:
       - "${APP_PORT:-8080}:${SERVER_PORT:-8080}"
     environment:

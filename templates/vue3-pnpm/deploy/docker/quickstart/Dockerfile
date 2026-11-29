@@ -1,5 +1,6 @@
 # 语法声明与全局基础镜像源参数
 ARG BASE_IMAGE_REGISTRY=docker.io
+ARG BASE_NGINX_IMAGE=ghcr.io/atengk/nginx-unprivileged:1.30-alpine
 ARG PNPM_REGISTRY=https://registry.npmjs.org
 ARG APP_VERSION=0.0.0-dev
 
@@ -27,18 +28,15 @@ RUN pnpm install
 COPY app/ ./
 RUN pnpm build
 
-# 阶段 2：使用官方 Nginx 托管纯静态 SPA 构建产物
-FROM ${BASE_IMAGE_REGISTRY}/library/nginx:1.30-alpine
+# 阶段 2：继承自建 Nginx Unprivileged 基础运行镜像（预置非 root 101、tzdata/Asia/Shanghai 与非特权端口 8080）
+# hadolint ignore=DL3006
+FROM ${BASE_NGINX_IMAGE}
 
-ENV TZ=Asia/Shanghai
-
-# 安装时区数据包并默认链接 Asia/Shanghai（允许外部通过 TZ 环境变量覆盖）
-# hadolint ignore=DL3018
-RUN apk add --no-cache tzdata \
-    && ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime \
-    && echo "${TZ}" > /etc/timezone
+USER root
 
 COPY deploy/docker/quickstart/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder /workspace/dist /usr/share/nginx/html
+COPY --from=builder --chown=101:101 /workspace/dist /usr/share/nginx/html
 
-EXPOSE 80
+USER 101
+
+EXPOSE 8080

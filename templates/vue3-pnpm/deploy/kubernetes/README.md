@@ -7,7 +7,7 @@
 ```text
 deploy/kubernetes/
 ├── README.md                     # 本说明文档
-├── quickstart/                   # 快速级：80 端口静态托管、基础就绪探针、Service 与 Ingress
+├── quickstart/                   # 快速级：非特权 8080 端口静态托管、基础就绪探针、Service 与 Ingress
 │   ├── kustomization.yaml
 │   ├── deployment.yaml
 │   ├── service.yaml
@@ -36,13 +36,13 @@ deploy/kubernetes/
 | 能力维度 | `quickstart`（快速级） | `production`（生产级） | `hardened`（企业加固级） |
 | :--- | :--- | :--- | :--- |
 | **默认镜像坐标** | `ghcr.io/atengk/vue3-pnpm:quickstart` | `ghcr.io/atengk/vue3-pnpm:production` | `ghcr.io/atengk/vue3-pnpm:hardened`（上线前须锁定不可变标签或 Digest） |
-| **运行用户与容器端口** | 容器默认用户，监听 `80` | 非 root `runAsUser: 101` / `runAsGroup: 101`，监听 `8080` | 非 root `101:101` + `fsGroupChangePolicy: OnRootMismatch`，监听 `8080` |
+| **运行用户与容器端口** | 非 root `101:101`，监听 `8080` | 非 root `runAsUser: 101` / `runAsGroup: 101`，监听 `8080` | 非 root `101:101` + `fsGroupChangePolicy: OnRootMismatch`，监听 `8080` |
 | **一次构建，运行时注入** | 回退镜像构建期变量或默认值 | 通过 [`./production/configmap.yaml`](./production/configmap.yaml) + `envFrom` 注入 `APP_*` 与 `TZ` | 通过 [`./hardened/configmap.yaml`](./hardened/configmap.yaml) + `envFrom` 注入，入口脚本写入 `/tmp/app-runtime/config.js` |
 | **只读根文件系统与挂载** | 可写容器层，无临时卷 | 可写容器层 `/tmp`，无显式卷限制 | `readOnlyRootFilesystem: true` + `emptyDir`（`sizeLimit: 64Mi`）挂载覆盖 `/tmp` |
-| **特权与 API 访问治理** | 默认容器配置 | `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`、`allowPrivilegeEscalation: false` | 额外叠加 `capabilities.drop: ["ALL"]`、`automountServiceAccountToken: false`、`enableServiceLinks: false` |
+| **特权与 API 访问治理** | 继承底座非 root `101` 运行 | `runAsNonRoot: true`、`seccompProfile: RuntimeDefault`、`allowPrivilegeEscalation: false` | 额外叠加 `capabilities.drop: ["ALL"]`、`automountServiceAccountToken: false`、`enableServiceLinks: false` |
 | **健康探针与可用性** | 基础 `readinessProbe`（`/healthz`） | `startupProbe` + `readinessProbe` + `livenessProbe`、`preStop` 缓冲、零停机滚动更新 | 完整三探针 + `preStop` 缓冲 + 零停机滚动更新（兼容 Pod Security `restricted` 基线） |
 | **资源与弹性治理** | 单副本（`replicas: 1`），无资源限额 | 2 副本起、CPU/内存 `requests` 与 `limits`、HPA（`autoscaling/v2`）与 PDB（`policy/v1`） | 2 副本起、资源 `requests`/`limits`、HPA（`autoscaling/v2`）与 PDB（`policy/v1`） |
-| **流量入口与网络隔离** | `Service`（`80 -> 80`）+ `Ingress`（`networking.k8s.io/v1`，`ingressClassName: nginx`） | `Service`（`80 -> 8080`）+ `Ingress`（含 TLS 占位） | `Service`（`80 -> 8080`）+ `Ingress` + 默认拒绝加最小放行 `NetworkPolicy` |
+| **流量入口与网络隔离** | `Service`（`80 -> 8080`）+ `Ingress`（`networking.k8s.io/v1`，`ingressClassName: nginx`） | `Service`（`80 -> 8080`）+ `Ingress`（含 TLS 占位） | `Service`（`80 -> 8080`）+ `Ingress` + 默认拒绝加最小放行 `NetworkPolicy` |
 
 > [!NOTE]
 > 各交付等级复用的容器镜像构建定义与 Nginx 配置细节，可对照参考 [Vue 3 Docker 部署载体说明](../docker/README.md) 及 [Vue 3 参考应用文档](../../README.md)。
