@@ -375,9 +375,22 @@ jobs:
           cache: pnpm
           cache-dependency-path: templates/vue3-pnpm/app/pnpm-lock.yaml
 
-      - name: 下载全部镜像元数据与 SBOM 制品
+      - name: 下载基础运行镜像元数据制品
         uses: actions/download-artifact@v4
         with:
+          pattern: base-image-meta-*
+          path: ${{ runner.temp }}/downloaded-artifacts
+
+      - name: 下载应用参考镜像元数据制品
+        uses: actions/download-artifact@v4
+        with:
+          pattern: image-meta-*
+          path: ${{ runner.temp }}/downloaded-artifacts
+
+      - name: 下载全部 SPDX SBOM 制品
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sbom-*
           path: ${{ runner.temp }}/downloaded-artifacts
 
       - name: 构建发版产物、合流全部 4 份 SBOM 并生成校验清单

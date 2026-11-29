@@ -411,6 +411,13 @@ jobs:
           assert set(rel_jobs["create-release"]["needs"]) == {"publish-base-images", "publish-app-images"}
           assert rel_jobs["create-release"]["permissions"] == {"contents": "write"}
           assert ("write" + "-all") not in rel_text and ("docker " + "save") not in rel_text
+          for job_id, job_cfg in rel_jobs.items():
+              for step in job_cfg.get("steps", []):
+                  if str(step.get("uses", "")).startswith("actions/download-artifact@"):
+                      step_with = step.get("with") or {}
+                      assert any(step_with.get(k) for k in ("name", "pattern", "artifact-ids")), (
+                          f"release.yml 作业 {job_id} 存在未过滤的 download-artifact 步骤，可能误下载 *.dockerbuild 构建记录"
+                      )
 
           expr_re = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
           for wf_path, wf_data in [("ci.yml", ci_data), ("verify.yml", vf_data), ("release.yml", rel_data)]:
