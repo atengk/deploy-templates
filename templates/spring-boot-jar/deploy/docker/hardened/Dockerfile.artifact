@@ -19,6 +19,8 @@ RUN set -eu; \
     find /extract/layers -type d -exec chmod 0555 {} +; \
     find /extract/layers -type f -exec chmod 0444 {} +
 
+USER 10001:10001
+
 # 阶段 2：基于自建加固版 OpenJDK 21 JRE 基础运行镜像，叠加全只读应用层与禁用 JDWP 入口脚本
 # hadolint ignore=DL3006
 FROM ${BASE_JRE_IMAGE}

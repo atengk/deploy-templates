@@ -18,6 +18,8 @@ RUN set -eu; \
     java -Djarmode=tools -jar /extract/app.jar extract --layers --destination /extract/layers; \
     chmod -R a+rX /extract/layers
 
+USER 10001:10001
+
 # 阶段 2：继承自建加固版 OpenJDK 21 JRE 基础运行镜像（内置非 root 10001、tini、curl、中文区域与读写分离目录）
 # hadolint ignore=DL3006
 FROM ${BASE_JRE_IMAGE}
