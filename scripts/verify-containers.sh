@@ -376,7 +376,9 @@ assert_container_runtime_security() {
 
 assert_spring_boot_no_otlp_errors() {
   local cid="$1"
-  if docker logs "${cid}" 2>&1 | grep -qiE '(Failed to export spans|Connection refused.*431[78])'; then
+  local logs_text=""
+  logs_text="$(docker logs "${cid}" 2>&1)"
+  if grep -qiE '(Failed to export spans|Connection refused.*431[78])' <<< "${logs_text}"; then
     log_error "容器日志检测到意外的 OTLP 连接报错（${cid}）"
     docker logs --tail 50 "${cid}" >&2 || true
     return 1
@@ -428,8 +430,10 @@ verify_spring_boot_running_instance() {
     http_get_assert "http://127.0.0.1:${mgmt_port}/actuator/prometheus" "200" "${body_file}" "${hdr_file}"
     assert_body_contains "${body_file}" '# HELP' "${label} prometheus"
   else
-    docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/health/readiness >/dev/null
-    docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/prometheus | grep -Fq '# HELP'
+    docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/health/readiness > "${body_file}"
+    assert_body_contains "${body_file}" '"status":"UP"' "${label} readiness"
+    docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/prometheus > "${body_file}"
+    assert_body_contains "${body_file}" '# HELP' "${label} prometheus"
   fi
 
   if [[ "${tier}" == "hardened" && "${mode}" == "docker" ]]; then
