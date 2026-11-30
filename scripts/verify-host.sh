@@ -23,6 +23,9 @@ usage() {
 
 选项：
   --stack <栈名>    指定演练的技术栈（默认：all）
+
+前置要求：
+  请以非 root 普通用户执行本脚本（spring-boot-jar/shell/hardened 严禁 UID 0 运行）
 EOF
 }
 
@@ -753,6 +756,12 @@ EOF
 }
 
 main() {
+  if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    log_error "禁止以 root（UID 0）身份执行宿主机演练：spring-boot-jar/shell/hardened 安全策略强制禁止 root 运行"
+    log_error "请切换普通非 root 用户后重试（例如：su - <普通用户> -c \"cd '${REPO_ROOT}' && bash scripts/verify-host.sh --stack ${TARGET_STACK}\" 或 runuser -u <普通用户> -- bash scripts/verify-host.sh --stack ${TARGET_STACK}）"
+    exit 1
+  fi
+
   WORK_TMP="$(mktemp -d)"
   prepare_symlink_capability
   prepare_mock_tools

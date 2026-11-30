@@ -86,6 +86,7 @@ require_build_tools() {
       exit 1
     fi
   done
+  require_maven_jdk21 || exit 1
 }
 
 # 仅复制白名单内的部署文档、脚本、服务单元、Nginx 配置与示例环境文件，绝不带入真实 .env

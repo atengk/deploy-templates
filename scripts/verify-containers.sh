@@ -21,6 +21,7 @@ SKIP_DOCKER="false"
 SKIP_COMPOSE="false"
 SKIP_ARTIFACT="false"
 PRUNE_IMAGES="false"
+CONTAINER_WAIT_TIMEOUT="${CONTAINER_WAIT_TIMEOUT:-}"
 
 usage() {
   cat <<'EOF'
@@ -32,6 +33,9 @@ usage() {
   --skip-compose    跳过 docker compose 编排验证
   --skip-artifact   跳过产物构建（Dockerfile.artifact 与 Compose DOCKERFILE 切换）验证
   --prune-images    验证结束后删除本次构建的测试镜像（默认保留供后续 Trivy 扫描）
+
+环境变量：
+  CONTAINER_WAIT_TIMEOUT  覆盖容器就绪等待超时秒数（正整数；未设置时沿用各场景默认 30-90 秒）
 EOF
 }
 
@@ -111,6 +115,11 @@ case "${TARGET_STACK}" in
     ;;
 esac
 
+if [[ -n "${CONTAINER_WAIT_TIMEOUT}" && ! "${CONTAINER_WAIT_TIMEOUT}" =~ ^[1-9][0-9]*$ ]]; then
+  log_error "CONTAINER_WAIT_TIMEOUT 必须为正整数秒数（当前：${CONTAINER_WAIT_TIMEOUT}）"
+  exit 1
+fi
+
 require_docker_tools() {
   if ! command -v docker >/dev/null 2>&1; then
     log_error "未找到 docker 命令，请在已安装 Docker 的环境中执行容器实测"
@@ -152,11 +161,11 @@ pick_free_port() {
 
 wait_http_200() {
   local url="$1"
-  local timeout_sec="${2:-60}"
+  local timeout_sec="${CONTAINER_WAIT_TIMEOUT:-${2:-60}}"
   local elapsed=0
   local code=""
   while [[ "${elapsed}" -lt "${timeout_sec}" ]]; do
-    code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 3 "${url}" 2>/dev/null || true)"
+    code="$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 3 "${url}" 2>/dev/null || true)"
     if [[ "${code}" == "200" ]]; then
       return 0
     fi
@@ -169,7 +178,7 @@ wait_http_200() {
 
 wait_container_healthy() {
   local container="$1"
-  local timeout_sec="${2:-90}"
+  local timeout_sec="${CONTAINER_WAIT_TIMEOUT:-${2:-90}}"
   local elapsed=0
   local status=""
   while [[ "${elapsed}" -lt "${timeout_sec}" ]]; do
@@ -197,7 +206,7 @@ http_get_assert() {
   local header_file="$4"
   local actual_code=""
 
-  actual_code="$(curl -sS -D "${header_file}" -o "${body_file}" -w '%{http_code}' --connect-timeout 3 --max-time 5 "${url}")"
+  actual_code="$(curl --noproxy '*' -sS -D "${header_file}" -o "${body_file}" -w '%{http_code}' --connect-timeout 3 --max-time 5 "${url}")"
   if [[ "${actual_code}" != "${expected_code}" ]]; then
     log_error "HTTP 状态码断言失败：${url} 期望 ${expected_code}，实际 ${actual_code}"
     return 1
@@ -436,9 +445,9 @@ verify_spring_boot_running_instance() {
     http_get_assert "http://127.0.0.1:${mgmt_port}/actuator/prometheus" "200" "${body_file}" "${hdr_file}"
     assert_body_contains "${body_file}" '# HELP' "${label} prometheus"
   else
-    docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/health/readiness > "${body_file}"
+    docker exec "${cid}" curl --noproxy '*' -fsS --connect-timeout 3 --max-time 5 http://127.0.0.1:8081/actuator/health/readiness > "${body_file}"
     assert_body_contains "${body_file}" '"status":"UP"' "${label} readiness"
-    docker exec "${cid}" curl -fsS http://127.0.0.1:8081/actuator/prometheus > "${body_file}"
+    docker exec "${cid}" curl --noproxy '*' -fsS --connect-timeout 3 --max-time 5 http://127.0.0.1:8081/actuator/prometheus > "${body_file}"
     assert_body_contains "${body_file}" '# HELP' "${label} prometheus"
   fi
 
@@ -626,7 +635,7 @@ verify_vue3_http_endpoints() {
     assert_header_matches "${hdr_file}" '^Cross-Origin-Resource-Policy:[[:space:]]*same-origin' "hardened CORP"
 
     local post_code=""
-    post_code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${base_url}/")"
+    post_code="$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 5 -X POST "${base_url}/")"
     if [[ "${post_code}" != "405" ]]; then
       log_error "Vue 3 hardened 非只读方法拦截失败：POST / 期望 405，实际 ${post_code}"
       return 1
@@ -759,6 +768,7 @@ ensure_prebuilt_artifact() {
         log_error "未找到预构建 Jar 且缺少 mvn 命令，无法准备产物构建测试包：${jar_file}"
         return 1
       fi
+      require_maven_jdk21 || return 1
       log_info "未检测到预构建 Jar，执行 Maven 打包以准备产物构建验收..."
       mvn -B -ntp -f "${REPO_ROOT}/templates/spring-boot-jar/app/pom.xml" -DskipTests package "-Dapp.version=${APP_VERSION:-0.1.0-ci}"
     fi

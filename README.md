@@ -122,6 +122,8 @@ pnpm --dir templates/vue3-pnpm/app build
 
 > [!TIP]
 > 在具备完整容器与 Kubernetes 安全工具链的节点上，可通过 `REQUIRE_ALL_TOOLS=true bash scripts/verify-k8s.sh --stack all` 强制开启 `kubeconform -strict` 与 `trivy config` 检查；受限网络构建时可通过 `BASE_IMAGE_REGISTRY`、`APT_MIRROR`、`APK_MIRROR`、`MAVEN_MIRROR_URL` 与 `PNPM_REGISTRY` 切换加速源。
+>
+> 本地全量验证常见环境提示：`verify-containers.sh` 本地回环探针已自动忽略代理环境变量，低配或慢速节点可设置 `CONTAINER_WAIT_TIMEOUT=120` 覆盖容器就绪等待超时；`package-release.sh`（及缺失预构建 Jar 时的 `verify-containers.sh`）要求 Maven 绑定 JDK 21+，多 JDK 节点请先通过 `JAVA_HOME` 指定 JDK 21；`verify-host.sh` 需以非 `root` 普通用户执行（`spring-boot-jar/shell/hardened` 严禁 UID 0 运行）。
 
 ## 日常验证流水线（CI 门禁）
 

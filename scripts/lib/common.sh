@@ -111,3 +111,66 @@ verify_dir_clean_and_safe() {
     return 1
   fi
 }
+
+trim_whitespace() {
+  local val="$1"
+  val="${val#"${val%%[![:space:]]*}"}"
+  val="${val%"${val##*[![:space:]]}"}"
+  printf '%s' "${val}"
+}
+
+# 校验 Maven 实际绑定的 Java 运行时满足 JDK 21+ 且具备 javac 编译器
+require_maven_jdk21() {
+  if ! command -v mvn >/dev/null 2>&1; then
+    log_error "未找到 mvn 命令，请先安装 Maven 与 JDK 21+"
+    return 1
+  fi
+
+  local mvn_out=""
+  if ! mvn_out="$(LC_ALL=C mvn -v 2>&1)"; then
+    log_error "执行 mvn -v 失败，请检查 Maven 与 JAVA_HOME 配置："
+    printf '%s\n' "${mvn_out}" >&2
+    return 1
+  fi
+  mvn_out="${mvn_out//$'\r'/}"
+
+  local java_ver=""
+  local java_runtime=""
+  local line=""
+  while IFS= read -r line; do
+    if [[ "${line}" =~ Java[[:space:]]+version:[[:space:]]*([^,]+) ]]; then
+      java_ver="$(trim_whitespace "${BASH_REMATCH[1]}")"
+    fi
+    if [[ "${line}" =~ runtime:[[:space:]]*(.+)$ ]]; then
+      java_runtime="$(trim_whitespace "${BASH_REMATCH[1]}")"
+    elif [[ -z "${java_runtime}" && "${line}" =~ Java[[:space:]]+home:[[:space:]]*(.+)$ ]]; then
+      java_runtime="$(trim_whitespace "${BASH_REMATCH[1]}")"
+    fi
+  done <<< "${mvn_out}"
+
+  if [[ -z "${java_ver}" ]]; then
+    log_error "无法从 mvn -v 输出中识别 Java 版本（当前 JAVA_HOME=${JAVA_HOME:-未设置}）："
+    printf '%s\n' "${mvn_out}" >&2
+    return 1
+  fi
+
+  local major="${java_ver%%.*}"
+  major="${major%%[^0-9]*}"
+  if [[ -z "${major}" || ! "${major}" =~ ^[0-9]+$ || "${major}" -lt 21 ]]; then
+    log_error "Maven 当前使用的 Java 版本为 ${java_ver}（runtime: ${java_runtime:-未知}），本项目要求 JDK 21+；请安装 JDK 21 并通过 JAVA_HOME 指定（例如：export JAVA_HOME=/usr/lib/jvm/java-21-openjdk）"
+    return 1
+  fi
+
+  if [[ -n "${java_runtime}" ]]; then
+    if command -v cygpath >/dev/null 2>&1 && [[ "${java_runtime}" == *\\* || "${java_runtime}" =~ ^[A-Za-z]: ]]; then
+      java_runtime="$(cygpath -u "${java_runtime}" 2>/dev/null || printf '%s' "${java_runtime}")"
+    fi
+    if [[ ! -x "${java_runtime}/bin/javac" ]]; then
+      log_error "Maven 当前 Java 运行时（${java_runtime}）缺少 javac 编译器（可能仅安装了 JRE）；请安装完整 JDK 21（如 java-21-openjdk-devel）并通过 JAVA_HOME 指定后重试"
+      return 1
+    fi
+  elif ! command -v javac >/dev/null 2>&1; then
+    log_error "未找到 javac 编译器，请安装完整 JDK 21 并配置 JAVA_HOME 后重试"
+    return 1
+  fi
+}

@@ -135,7 +135,7 @@ logrotate -s "${HOME}/.local/state/logrotate-app.status" "${HOME}/apps/spring-bo
 
 ## 隔离目录快速演练与静态检查
 
-在无真实 JDK（用模拟桩脚本代替 `java` 与 `curl`）或无 `root` 的临时目录下，可直接运行统一演练脚本全量验证 `quickstart`、`production` 与 `hardened` 三档生命周期：
+在无真实 JDK（用模拟桩脚本代替 `java` 与 `curl`）或无 `root` 的临时目录下，可直接以非 `root` 普通用户运行统一演练脚本全量验证 `quickstart`、`production` 与 `hardened` 三档生命周期（因企业加固级严禁 `root` 运行，`verify-host.sh` 在 `root` 身份下将直接拦截退出）：
 
 ```bash
 # 1. 全链路隔离黑盒演练（涵盖 systemd 与 shell 两类载体）
