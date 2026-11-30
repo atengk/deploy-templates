@@ -199,9 +199,14 @@ trivy image --severity HIGH,CRITICAL ghcr.io/atengk/spring-boot-jar:hardened
 
 将任意一个**交付等级**目录（例如 `production/` 或 `hardened/`）内的全部文件复制到自有 Spring Boot 3 Maven 项目根目录后，按以下清单逐项核对改造：
 
-1. **按需选择源码构建或产物构建**：若流水线已在外部预先完成 `mvn package` / Gradle 编译，可直接选用 `Dockerfile.artifact` 与 `Dockerfile.artifact.dockerignore`（并通过 `--build-arg JAR_PATH=...` 指定 Jar 路径）；若需容器内编译，直接沿用 `Dockerfile`。
-2. **调整 `Dockerfile*` 中的构建上下文路径前缀**：本仓库中构建文件默认从 `templates/spring-boot-jar/` 上下文读取 `app/` 与 `deploy/docker/<tier>/`；迁移至自有独立项目根目录后，请将 `app/pom.xml`、`app/src`、`app/target/app.jar` 与 `deploy/docker/<tier>/entrypoint.sh` 调整为 `pom.xml`、`src`、`target/app.jar` 与 `entrypoint.sh`，并删除 `.dockerignore` 中的 `deploy/*` 规则。
+1. **按需选择源码构建或产物构建**：若流水线已在外部预先完成 `mvn package` 或 Gradle `./gradlew bootJar` 编译，可直接选用 `Dockerfile.artifact` 与 `Dockerfile.artifact.dockerignore`（Gradle 工程请配置 `bootJar { archiveFileName = 'app.jar' }` 或传入 `--build-arg JAR_PATH=build/libs/app.jar`）；若需 Maven 容器内**源码构建**，直接沿用 `Dockerfile`。
+2. **调整 `Dockerfile*` 中的构建上下文路径前缀（或直接使用 `--layout project` 导出）**：本仓库中构建文件默认从 `templates/spring-boot-jar/` 上下文读取 `app/` 与 `deploy/docker/<tier>/`；推荐直接执行 `bash scripts/export-template.sh --export spring-boot-jar/docker/<tier>/artifact --layout project --out <目标目录>` 自动收敛路径并生成 `DEPLOY-README.md`，或手动将 `app/pom.xml`、`app/src`、`app/target/app.jar` 与 `deploy/docker/<tier>/entrypoint.sh` 调整为 `pom.xml`、`src`、`target/app.jar` 与 `entrypoint.sh`，并删除 `.dockerignore` 中的 `deploy/*` 规则。
 3. **对齐构建产物文件名与 Spring Boot 版本**：若自有项目 `pom.xml` 未配置 `<finalName>app</finalName>`，可将 `Dockerfile` / `JAR_PATH` 调整为具体文件名；`java -Djarmode=tools ... extract --layers` 要求 Spring Boot `3.3+`，若为 `3.0`–`3.2` 请改用 `jarmode=layertools`。
 4. **锁定基础运行镜像坐标**：将 `BASE_JRE_IMAGE` 替换为企业私有镜像仓库内的不可变标签或 Digest，避免长期浮动拉取。
 5. **保持管理端口与优雅停机配置**：确保自有项目 `application.yml` 已启用 `server.shutdown=graceful`、开启 `management.endpoint.health.probes.enabled=true`，且未写死 `management.server.port`，以便通过环境变量 `MANAGEMENT_SERVER_PORT=8081` 拆分管理端口。
-6. **规划读写分离挂载与外部依赖**：`hardened` 启用 `--read-only` 时，请为 `/opt/app/tmp` 挂载 `tmpfs` 或临时卷，如需持久保留 GC 日志、OOM HeapDump 或本地数据，将可写卷挂载至 `/opt/app/logs` 与 `/opt/app/data`（属主 `10001:10001`）；外部数据库、缓存与凭据通过 `.env` 或编排系统环境变量注入，切勿硬编码进镜像。
+6. **规划读写分离挂载与外部配置**：`hardened` 启用 `--read-only` 时，请为 `/opt/app/tmp` 挂载 `tmpfs` 或临时卷，如需持久保留 GC 日志、OOM HeapDump 或本地数据，将可写卷挂载至 `/opt/app/logs` 与 `/opt/app/data`（属主 `10001:10001`）；如需外置覆盖 Spring 配置，可只读挂载 `-v ./config:/opt/app/config:ro` 并设置 `-e SPRING_PROFILES_ACTIVE=prod`（Spring Boot 自动识别工作目录 `/opt/app/config/` 下的配置文件）；外部数据库、缓存与凭据通过 `.env` 或编排系统环境变量注入，切勿硬编码进镜像。
+
+## 进阶场景指南
+
+- GitHub Actions / GitLab CI 消费端自动化构建接入示例：[GitHub Actions 接入指南](../../../../docs/guides/ci-cd-github-actions.md)、[GitLab CI 接入指南](../../../../docs/guides/ci-cd-gitlab-ci.md)
+- 无外网内网机器双架构镜像导出与导入流程：[内网离线镜像导出导入指南](../../../../docs/guides/airgapped-offline-images.md)

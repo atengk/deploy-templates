@@ -176,5 +176,11 @@ sudo nginx -t -c /etc/nginx/nginx.conf
 2. **定制站点域名、路径与端口**：在目标 `nginx.conf` 中将 `server_name _;` 替换为实际域名，按需修改 `root /opt/vue3-pnpm/current;` 为自有应用基目录（并与 `app.env` 的 `DEPLOY_ROOT` 保持一致）。
 3. **配置 HTTPS / TLS**：`production` 与 `hardened` 的 `nginx.conf` 默认监听 `80` 并附带 TLS 占位注释，以免在无证书机器上阻塞 `nginx -t`；若由本机 Nginx 直接终结 TLS，请解除 HTTPS 注释并配置真实证书及 HSTS 响应头。
 4. **接入运行时配置契约**：确保自有前端在 `index.html` 中早于主模块引入 `<script src="/config.js"></script>` 并从 `window.__APP_CONFIG__` 读取配置；若新增了其他 `APP_*` 键名，需同步补充至 `deploy.sh` 内 `generate_runtime_config` 的 `keys` 列表（保持与 [../docker/README.md](../docker/README.md) 一致）。
-5. **按需调整 `hardened` CSP 与限流**：若浏览器需直连独立域名的后端接口，请在 `hardened/nginx.conf` 各个 `Content-Security-Policy` 头的 `connect-src` 中显式追加目标 API 域名；若需启用请求限流，请在系统主配置 `/etc/nginx/nginx.conf` 的 `http {}` 块声明 `limit_req_zone` 并在站点 `server {}` 块引用。
+5. **按需调整 `hardened` CSP、限流与 `/api/` 代理**：若浏览器需直连独立域名的后端接口，请在 `hardened/nginx.conf` 各个 `Content-Security-Policy` 头的 `connect-src` 中显式追加目标 API 域名；若需启用同域 `# location ^~ /api/` 代理并处理 `POST/PUT/DELETE`，请同步调整 `hardened` 的只读 HTTP 方法 `405` 限制及 `client_max_body_size 1m`；若需启用请求限流，请在系统主配置 `/etc/nginx/nginx.conf` 的 `http {}` 块声明 `limit_req_zone` 并在站点 `server {}` 块引用。
 6. **核对宿主机软链权限与自动清理**：使用 `hardened` 时如开启了 `DEPLOY_OWNER=root:nginx`，请确保执行 `deploy.sh`/`rollback.sh` 的运维账号（或 `sudo`）对 `DEPLOY_ROOT` 具备写入与调整权限；注意不要在 Nginx 主配置中启用 `disable_symlinks on`，否则将阻止 `current` 软链接解析。
+
+## 无 root 托管、OSS/CDN 与二级子路径指南
+
+若目标节点无 `root` 权限以用户态运行 Nginx（`nginx -p` 监听 `>1024` 端口），或计划将纯静态资源托管至阿里云 OSS / AWS S3 + CDN、以及部署到 `/admin/` 等二级子路径下，请阅读专篇指南：
+
+- [对象存储 OSS/CDN 与二级子路径指南](../../../../docs/guides/static-oss-cdn-and-subpath.md)

@@ -160,9 +160,15 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 ghcr.io/aten
 
 将本模板应用至自有前端项目时，请按以下清单逐项核对改造：
 
-1. **拷贝目标等级目录文件**：按目标安全基线，将 `quickstart/`、`production/` 或 `hardened/` 中的全部文件拷贝至自有项目根目录（或独立部署目录），并将对应的 `.dockerignore` 或 `Dockerfile.artifact.dockerignore` 置于构建上下文。
-2. **按需选择源码构建或产物构建**：若外部 CI 已先产出了 `dist/` 静态目录，直接使用 `Dockerfile.artifact`（通过 `--build-arg DIST_DIR=dist` 指定产物目录，并移除 `deploy/docker/<tier>/` 路径前缀）；若需容器内编译，沿用 `Dockerfile` 并移除 `app/` 与 `deploy/docker/<tier>/` 路径前缀。
+1. **拷贝目标等级目录文件（推荐使用 `--layout project`）**：可执行 `bash scripts/export-template.sh --export vue3-pnpm/docker/<tier>/artifact --layout project --out <目标目录>` 一键生成平整化的独立项目配置；若手动拷贝，按目标安全基线将 `quickstart/`、`production/` 或 `hardened/` 中的全部文件拷贝至自有项目根目录，并将对应的 `.dockerignore` 或 `Dockerfile.artifact.dockerignore` 置于构建上下文。
+2. **按需选择源码构建或产物构建**：若外部 CI 已先产出了 `dist/` 静态目录，直接使用 `Dockerfile.artifact`（通过 `--build-arg DIST_DIR=dist` 指定产物目录，并移除 `deploy/docker/<tier>/` 路径前缀）；若需容器内编译，沿用 `Dockerfile` 并移除 `app/` 与 `deploy/docker/<tier>/` 路径前缀（`--layout project` 导出模式已自动完成路径收敛）。
 3. **对齐包管理器版本与基础运行镜像**：确认 `Dockerfile` 中安装的 `pnpm` 版本与自有项目 `package.json` 的 `packageManager` 及 `pnpm-lock.yaml` 版本一致，并按需将 `BASE_NGINX_IMAGE` 替换为内部仓库不可变坐标。
-4. **接入运行时配置契约**：在自有项目 `index.html` 中先于主入口脚本引入 `<script src="/config.js"></script>`，并在配置读取逻辑中优先读取 `window.__APP_CONFIG__`；若扩展了新的 `APP_*` 环境变量，同步补充进 `docker-entrypoint.sh` 的 `keys` 列表。
-5. **按需调整 `hardened` CSP 策略**：若自有前端在浏览器中直接请求独立域名的后端接口，请在 `hardened/nginx.conf` 各 `Content-Security-Policy` 头的 `connect-src` 指令中显式追加对应 API 域名，切勿使用通配开放策略。
+4. **接入运行时配置契约**：在自有项目 `index.html` 中先于主入口脚本引入 `<script src="/config.js"></script>`（若项目部署在二级子路径下，请改用相对路径 `<script src="./config.js"></script>` 并按子路径指南调整 Vite `base` 与 Nginx 前缀重写），在配置读取逻辑中优先读取 `window.__APP_CONFIG__`；若扩展了新的 `APP_*` 环境变量，同步补充进 `docker-entrypoint.sh` 的 `keys` 列表。
+5. **同域 `/api/` 反代与 `hardened` 安全规则协同**：各 `nginx.conf` 已预留 `# location ^~ /api/` 反向代理注释块；如在 `hardened` 开启同域 `/api/` 代理或接口写入请求，**必须同步复核**：(a) `if ($request_method !~ ^(GET|HEAD)$)` 会拦截 `POST/PUT/DELETE` 返回 `405`，需将规则调整为允许业务写方法或仅限制 `location /` 静态资源；(b) 默认 `client_max_body_size 1m` 可能拦截文件上传，需按需调大；(c) 若浏览器直连独立 API 域名，请在 `hardened/nginx.conf` 各 `Content-Security-Policy` 头的 `connect-src` 中显式追加目标域名。
 6. **核对只读静态资源与挂载要求**：使用 `hardened` 等级部署时，务必确保容器启动配置为容器提供可写的 `/tmp` 临时挂载，且应用本身不尝试向 `/usr/share/nginx/html` 或 `/etc/nginx` 写入运行期文件。
+
+## 进阶场景指南
+
+- 二级子路径（Sub-path）适配方案：[对象存储 OSS/CDN 与二级子路径指南](../../../../docs/guides/static-oss-cdn-and-subpath.md)
+- GitHub Actions / GitLab CI 接入示例：[GitHub Actions 接入指南](../../../../docs/guides/ci-cd-github-actions.md)、[GitLab CI 接入指南](../../../../docs/guides/ci-cd-gitlab-ci.md)
+- 无外网内网机器双架构镜像迁移：[内网离线镜像导出导入指南](../../../../docs/guides/airgapped-offline-images.md)

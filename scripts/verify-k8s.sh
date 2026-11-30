@@ -126,6 +126,9 @@ verify_k8s_tier() {
 
   if [[ "${HAS_KUBECONFORM}" == "true" ]]; then
     kubeconform -strict -summary -kubernetes-version 1.30.0 "${rendered_file}"
+    if [[ -f "${k8s_dir}/secret.yaml.example" ]]; then
+      kubeconform -strict -summary -kubernetes-version 1.30.0 < "${k8s_dir}/secret.yaml.example"
+    fi
     log_pass "kubeconform 严格模式 Schema 校验通过 [${stack}/${tier}]"
   fi
 

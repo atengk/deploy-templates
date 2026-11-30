@@ -23,6 +23,7 @@ FILTER_MODE=""
 OUTPUT_FORMAT="text"
 OUT_DIR=""
 FORCE_OVERWRITE="false"
+EXPORT_LAYOUT="repo"
 
 usage() {
   cat <<'EOF'
@@ -31,15 +32,16 @@ usage() {
   export-template.sh --scenarios [--format text|json]
   export-template.sh --show <模板ID|基础镜像ID> [--format text|json]
   export-template.sh --show --stack <技术栈> --target <部署载体> --tier <交付等级> [--mode source|artifact|none] [--format text|json]
-  export-template.sh --export <模板ID|基础镜像ID> --out <目标目录> [--force]
-  export-template.sh --export --stack <技术栈> --target <部署载体> --tier <交付等级> [--mode source|artifact|none] --out <目标目录> [--force]
+  export-template.sh --export <模板ID|基础镜像ID> --out <目标目录> [--layout repo|project] [--force]
+  export-template.sh --export --stack <技术栈> --target <部署载体> --tier <交付等级> [--mode source|artifact|none] --out <目标目录> [--layout repo|project] [--force]
 
 说明：
   --list               检索基础运行镜像与模板组合清单（支持按维度过滤）
   --scenarios          列出按使用场景与约束分流的推荐组合
   --show               查看指定模板组合或基础运行镜像的最小模板包文件列表、默认坐标与迁移提示
-  --export             原样保真复制最小模板包至目标目录（保留相对路径与脚本可执行权限）并输出定制改造提示
+  --export             导出最小模板包至目标目录（保留脚本可执行权限）并输出定制改造提示
   --out <目录>         导出目标目录（仅与 --export 配合使用）
+  --layout repo|project 导出目录布局（默认：repo 保留仓库相对路径；project 平整化目录并自动收敛 Docker/Compose 构建路径，同时附带载体 README）
   --force              允许向已存在且非空的目录覆盖导出
   --format text|json   输出格式（默认：text；--export 仅输出终端文本摘要）
   -h, --help           显示帮助信息
@@ -109,6 +111,11 @@ parse_args() {
         OUT_DIR="$2"
         shift 2
         ;;
+      --layout)
+        [[ "$#" -ge 2 && -n "$2" ]] || { log_error "--layout 缺少参数值"; exit 1; }
+        EXPORT_LAYOUT="$2"
+        shift 2
+        ;;
       --force)
         FORCE_OVERWRITE="true"
         shift
@@ -129,6 +136,14 @@ parse_args() {
     text|json) ;;
     *)
       log_error "不支持的输出格式：${OUTPUT_FORMAT}（仅允许 text 或 json）"
+      exit 1
+      ;;
+  esac
+
+  case "${EXPORT_LAYOUT}" in
+    repo|project) ;;
+    *)
+      log_error "不支持的导出布局：${EXPORT_LAYOUT}（仅允许 repo 或 project）"
       exit 1
       ;;
   esac
@@ -164,6 +179,7 @@ main() {
   OUTPUT_FORMAT="${OUTPUT_FORMAT}" \
   OUT_DIR="${OUT_DIR}" \
   FORCE_OVERWRITE="${FORCE_OVERWRITE}" \
+  EXPORT_LAYOUT="${EXPORT_LAYOUT}" \
   "${py_cmd}" - <<'PYEOF'
 import json
 import os
@@ -183,6 +199,7 @@ f_mode = os.environ.get("FILTER_MODE", "").strip()
 fmt = os.environ.get("OUTPUT_FORMAT", "text")
 out_dir = os.environ.get("OUT_DIR", "").strip()
 force_overwrite = os.environ.get("FORCE_OVERWRITE") == "true"
+export_layout = os.environ.get("EXPORT_LAYOUT", "repo").strip()
 
 def normalize_out_path(raw_path):
     if os.name != "nt" and re.match(r"^[A-Za-z]:", raw_path):
@@ -311,6 +328,84 @@ if action == "show":
             print(f"  * {note}")
     sys.exit(0)
 
+def rewrite_project_file_content(dest_rel, raw_text):
+    name = os.path.basename(dest_rel)
+    text = raw_text
+    if name == ".dockerignore":
+        kept_lines = [
+            line
+            for line in text.splitlines()
+            if not re.match(r"^deploy/(?:compose|systemd|shell|kubernetes)\s*$", line)
+        ]
+        return "\n".join(kept_lines) + "\n"
+    if name in ("Dockerfile", "Dockerfile.artifact"):
+        text = re.sub(r"deploy/docker/(?:quickstart|production|hardened)/", "", text)
+        text = re.sub(r"(?<![/\w])app/pom\.xml\b", "pom.xml", text)
+        text = re.sub(r"(?<![/\w])app/src\b", "src", text)
+        text = re.sub(r"(?<![/\w])app/package\.json\b", "package.json", text)
+        text = re.sub(r"(?<![/\w])app/pnpm-lock\.yaml\b", "pnpm-lock.yaml", text)
+        text = re.sub(r"(?<![/\w])app/pnpm-workspace\.yaml\b", "pnpm-workspace.yaml", text)
+        text = re.sub(r"COPY\s+app/\s+\./", "COPY . ./", text)
+        text = re.sub(r"(?<![/\w])app/target/app\.jar\b", "target/app.jar", text)
+        text = re.sub(r"(?<![/\w])app/dist\b", "dist", text)
+        return text
+    if name == "compose.yaml":
+        text = re.sub(r"(context:\s*)\.\./\.\./\.\.", r"\g<1>.", text)
+        text = re.sub(r"deploy/docker/(?:quickstart|production|hardened)/", "", text)
+        text = re.sub(r"(?<![/\w])app/target/app\.jar\b", "target/app.jar", text)
+        text = re.sub(r"(?<![/\w])app/dist\b", "dist", text)
+        return text
+    return text
+
+def build_export_plan(kind, item, layout):
+    files = list(item["files"])
+    if layout == "repo":
+        return [(rel, rel, False) for rel in files], item["entryFile"]
+
+    plan = []
+    if kind == "base":
+        prefix = f"base-images/{item['id']}/"
+        for rel in files:
+            dest_rel = rel[len(prefix):] if rel.startswith(prefix) else os.path.basename(rel)
+            plan.append((rel, dest_rel, False))
+        entry_out = item["entryFile"][len(prefix):] if item["entryFile"].startswith(prefix) else item["entryFile"]
+        return plan, entry_out
+
+    stack = item["stack"]
+    target = item["target"]
+    tier = item["tier"]
+    root_ignore = f"templates/{stack}/.dockerignore"
+    tier_ignore = f"templates/{stack}/deploy/docker/{tier}/.dockerignore"
+    has_root_ignore = root_ignore in files
+
+    if target in ("docker", "compose"):
+        for rel in files:
+            if rel == root_ignore:
+                plan.append((rel, ".dockerignore", True))
+                continue
+            if rel == tier_ignore:
+                if has_root_ignore:
+                    continue
+                plan.append((rel, ".dockerignore", True))
+                continue
+            dest_rel = os.path.basename(rel)
+            should_rewrite = dest_rel in ("Dockerfile", "Dockerfile.artifact", "compose.yaml", ".dockerignore")
+            plan.append((rel, dest_rel, should_rewrite))
+        if item.get("readme") and item["readme"] not in files:
+            plan.append((item["readme"], "DEPLOY-README.md", False))
+        entry_out = os.path.basename(item["entryFile"])
+        return plan, entry_out
+
+    deploy_prefix = f"templates/{stack}/deploy/"
+    for rel in files:
+        dest_rel = rel[len(deploy_prefix):] if rel.startswith(deploy_prefix) else rel
+        plan.append((rel, dest_rel, False))
+    if item.get("readme") and item["readme"] not in files:
+        readme_dest = item["readme"][len(deploy_prefix):] if item["readme"].startswith(deploy_prefix) else os.path.basename(item["readme"])
+        plan.append((item["readme"], readme_dest, False))
+    entry_out = item["entryFile"][len(deploy_prefix):] if item["entryFile"].startswith(deploy_prefix) else item["entryFile"]
+    return plan, entry_out
+
 if action == "export":
     abs_out = normalize_out_path(out_dir)
     if os.path.exists(abs_out):
@@ -323,29 +418,50 @@ if action == "export":
     else:
         os.makedirs(abs_out, exist_ok=True)
 
-    copied = []
-    for rel in item["files"]:
-        src = os.path.join(repo_root, rel)
-        if not os.path.isfile(src):
-            print(f"[ERROR] 清单声明的源文件不存在：{rel}", file=sys.stderr)
+    export_plan, entry_out = build_export_plan(kind, item, export_layout)
+    seen_dests = {}
+    for src_rel, dest_rel, _ in export_plan:
+        if dest_rel in seen_dests:
+            print(f"[ERROR] 导出布局存在目标路径冲突：{dest_rel}（来自 {seen_dests[dest_rel]} 与 {src_rel}）", file=sys.stderr)
             sys.exit(1)
-        dst = os.path.join(abs_out, rel)
+        seen_dests[dest_rel] = src_rel
+
+    copied = []
+    for src_rel, dest_rel, should_rewrite in export_plan:
+        src = os.path.join(repo_root, src_rel)
+        if not os.path.isfile(src):
+            print(f"[ERROR] 清单声明的源文件不存在：{src_rel}", file=sys.stderr)
+            sys.exit(1)
+        dst = os.path.join(abs_out, dest_rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(src, dst)
-        if rel.endswith(".sh") and "scripts/lib/" not in rel:
+        if should_rewrite:
+            with open(src, "r", encoding="utf-8") as rf:
+                raw_text = rf.read()
+            rewritten = rewrite_project_file_content(dest_rel, raw_text)
+            with open(dst, "w", encoding="utf-8", newline="\n") as wf:
+                wf.write(rewritten)
+            shutil.copystat(src, dst)
+        else:
+            shutil.copy2(src, dst)
+        if dest_rel.endswith(".sh") and "scripts/lib/" not in src_rel:
             try:
                 cur_mode = os.stat(dst).st_mode
                 os.chmod(dst, cur_mode | 0o755)
             except OSError:
                 pass
-        copied.append(rel)
+        copied.append(dest_rel)
 
-    print(f"[PASS] 已导出最小模板包 [{item['id']}] 至：{abs_out}")
-    print(f"共复制 {len(copied)} 个文件（已排除参考应用源码与无关文档）：")
+    print(f"[PASS] 已导出最小模板包 [{item['id']}]（layout={export_layout}）至：{abs_out}")
+    print(f"共导出 {len(copied)} 个文件（已排除参考应用源码）：")
     for rel in copied:
         print(f"  - {rel}")
-    print(f"主入口文件：{item['entryFile']}")
-    print(f"完整载体说明：请参阅仓库内 {item['readme']}")
+    print(f"主入口文件：{entry_out}")
+    if export_layout == "project" and kind == "template" and item["target"] in ("docker", "compose"):
+        print("载体说明文档：已附带输出至 DEPLOY-README.md（已自动收敛 Dockerfile/compose 相对路径，可直接放置于独立项目根目录构建）")
+    elif export_layout == "project":
+        print(f"载体说明文档：已附带输出至 {entry_out.split('/')[0]}/README.md" if kind == "template" else "载体说明文档：已附带输出至 README.md")
+    else:
+        print(f"完整载体说明：请参阅仓库内 {item['readme']}")
     if item.get("migrationNotes"):
         print("下一步迁移改造提示：")
         for note in item["migrationNotes"]:

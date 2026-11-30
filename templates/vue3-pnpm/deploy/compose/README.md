@@ -129,8 +129,13 @@ docker compose down
 
 将本模板引入自有前端项目时，请按以下清单逐项检查与改造：
 
-1. **拷贝独立等级目录及对应构建定义**：选定目标**交付等级**（如 `production` 或 `hardened`），将该等级的 `compose.yaml`、`.env.example` 与同等级 [`../docker/`](../docker/README.md) 目录下的 `Dockerfile`（及按需拷贝 `Dockerfile.artifact` / `Dockerfile.artifact.dockerignore`）、`nginx.conf`、`.dockerignore` 与 `docker-entrypoint.sh` 一并拷贝至自有项目部署目录。
-2. **调整 `build.context` 与 `build.dockerfile` 路径**：本仓库中 `compose.yaml` 的 `build.context` 默认指向 `../../..`（`templates/vue3-pnpm/`）。迁移至自有独立仓库根目录后，通常修改为 `context: .` 与 `dockerfile: ${DOCKERFILE:-Dockerfile}`（并同步移除 `Dockerfile*` 中 `app/` 与 `deploy/docker/<tier>/` 路径前缀）。
+1. **拷贝独立等级目录及对应构建定义（推荐使用 `--layout project`）**：可执行 `bash scripts/export-template.sh --export vue3-pnpm/compose/<tier>/artifact --layout project --out <目标目录>` 一键导出平整化的最小模板包；若手动拷贝，将该等级的 `compose.yaml`、`.env.example` 与同等级 [`../docker/`](../docker/README.md) 目录下的 `Dockerfile`（或 `Dockerfile.artifact` / `Dockerfile.artifact.dockerignore`）、`nginx.conf`、`.dockerignore` 与 `docker-entrypoint.sh` 一并拷贝至自有项目部署目录。
+2. **调整 `build.context` 与 `build.dockerfile` 路径**：本仓库中 `compose.yaml` 的 `build.context` 默认指向 `../../..`（`templates/vue3-pnpm/`）。迁移至自有独立仓库根目录后（`--layout project` 已自动转换），通常修改为 `context: .` 与 `dockerfile: ${DOCKERFILE:-Dockerfile}`（并同步移除 `Dockerfile*` 中 `app/` 与 `deploy/docker/<tier>/` 路径前缀）。
 3. **替换私有镜像仓库与不可变标识**：将 `compose.yaml` 中的 `image:` 替换为企业私有镜像仓库地址；在 `hardened` 正式上线前，务必将浮动标签替换为不可变版本号（如 `:1.0.0-hardened`）或镜像 Digest（`@sha256:...`）。
-4. **管理运行时环境变量与凭据边界**：根据 `.env.example` 复制生成本地 `.env` 文件并确保 `.env` 已被 `.gitignore` 忽略；仅注入前端公开运行参数（如 `APP_TITLE`、`APP_API_BASE_URL`），严禁将后端密钥或私有令牌注入前端静态配置。
+4. **管理运行时环境变量、多实例扩容与反代**：根据 `.env.example` 复制生成本地 `.env` 文件并确保 `.env` 已被 `.gitignore` 忽略；仅注入前端公开运行参数（如 `APP_TITLE`、`APP_API_BASE_URL`），严禁将后端密钥或私有令牌注入前端静态配置；若前置 Nginx/Caddy/Traefik 统一终止 HTTPS TLS 或需要 `docker compose up -d --scale app=2`，请移除 `compose.yaml` 中固定的宿主机 `ports:` 绑定；如需同容器 Nginx `/api/` 转发并处理非只读请求，请按 [`../docker/README.md`](../docker/README.md) 同步复核 `hardened/nginx.conf` 的 `405` 方法限制与 `client_max_body_size`。
 5. **按需放行 `hardened` CSP 与调优资源限额**：若自有站点在浏览器中直接请求独立域名的后端接口，请同步在 [`../docker/hardened/nginx.conf`](../docker/hardened/nginx.conf) 的 `Content-Security-Policy` `connect-src` 中显式补充目标 API 域名；并按实际并发流量调整 `mem_limit`、`cpus` 与 `pids_limit`。
+
+## 进阶场景指南
+
+- 二级子路径与无容器纯静态 CDN 方案：[对象存储 OSS/CDN 与二级子路径指南](../../../../docs/guides/static-oss-cdn-and-subpath.md)
+- 流水线与离线迁移：[GitHub Actions 接入指南](../../../../docs/guides/ci-cd-github-actions.md)、[GitLab CI 接入指南](../../../../docs/guides/ci-cd-gitlab-ci.md)、[内网离线镜像导出导入指南](../../../../docs/guides/airgapped-offline-images.md)

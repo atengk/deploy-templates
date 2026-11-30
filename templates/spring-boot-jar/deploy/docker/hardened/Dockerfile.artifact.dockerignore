@@ -19,6 +19,12 @@
 **/target/generated-sources
 **/target/generated-test-sources
 **/target/surefire-reports
+.gradle/
+**/build/classes
+**/build/tmp
+**/build/generated
+**/build/reports
+**/build/test-results
 **/*-plain.jar
 **/*.jar.original
 deploy/compose

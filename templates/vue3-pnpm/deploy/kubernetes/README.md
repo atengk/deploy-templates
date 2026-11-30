@@ -109,9 +109,14 @@ images:
 将本目录模板迁移至自有 Kubernetes 集群或业务前端项目时，请逐项核对以下清单：
 
 1. **单目录拷贝**：根据目标安全基线，完整拷贝 `quickstart/`、`production/` 或 `hardened/` 目录至自有部署仓库（若仅需原生 `kubectl apply -f`，可保留清单中的标准标签并移除 `kustomization.yaml`）。
-2. **锁定镜像坐标**：在 `kustomization.yaml` 的 `images:` 块中将 `newName` 替换为内部镜像仓库地址，`hardened` 必须固定版本标签或 `digest`。
-3. **配置运行时环境变量**：在 `configmap.yaml` 中按实际目标业务更新 `APP_TITLE`、`APP_VERSION`、`APP_ENV`、`APP_API_BASE_URL` 与 `TZ`；若前端扩展了新的 `APP_*` 字段，需同步在对应容器镜像的 `docker-entrypoint.sh` 中放行。
-4. **调整 `Ingress` 域名与 TLS 证书**：将 `ingress.yaml` 中的占位域名 `vue3.example.com` 替换为实际域名，核对集群 `ingressClassName`（默认 `nginx`），并取消 `tls:` 注释挂载有效 HTTPS 证书 Secret。
-5. **核对 `hardened` 临时卷与权限**：若自有前端构建产物或自定义 Nginx 配置新增了写入路径，务必确保仅写入 `emptyDir` 挂载覆盖的 `/tmp` 子目录，切勿破坏 `readOnlyRootFilesystem: true` 与非 root `101:101` 权限边界。
+2. **锁定镜像坐标与私有仓凭据**：在 `kustomization.yaml` 的 `images:` 块中将 `newName` 替换为内部镜像仓库地址，`hardened` 必须固定版本标签或 `digest`；若镜像位于需鉴权的私有仓库，请在 `deployment.yaml` 取消 `# imagePullSecrets:` 注释并配置拉取密钥。
+3. **配置运行时环境变量与安全红线**：在 `configmap.yaml` 中按实际目标业务更新 `APP_TITLE`、`APP_VERSION`、`APP_ENV`、`APP_API_BASE_URL` 与 `TZ`；若前端扩展了新的 `APP_*` 字段，需同步在对应容器镜像的 `docker-entrypoint.sh` 中放行（如采用预先生成的静态 JS 配置，也可直接通过 `ConfigMap` `subPath` 挂载覆盖 `/tmp/app-runtime/config.js`，同时务必确保容器以非 root 仅读取且入口脚本不报错）。**严禁将任何后端密钥、私有令牌或数据库凭据写入前端 `ConfigMap`（浏览器端全部明文可见）**。
+4. **调整 `Ingress` 域名、注解与 TLS 证书**：将 `ingress.yaml` 中的占位域名 `vue3.example.com` 替换为实际域名，按需解除 `ingress.yaml` 中大文件上传、超时、`force-ssl-redirect` 与 `cert-manager.io/cluster-issuer` 注解，核对集群 `ingressClassName`（默认 `nginx`），并取消 `tls:` 注释挂载有效 HTTPS 证书 Secret。
+5. **核对反亲和调度、`hardened` 临时卷与权限**：`production` 与 `hardened` 已默认启用 `preferredDuringSchedulingIgnoredDuringExecution` 节点软反亲和（严格分散场景可升级为 `requiredDuringSchedulingIgnoredDuringExecution`）；若自有前端构建产物或自定义 Nginx 配置新增了写入路径，务必确保仅写入 `emptyDir` 挂载覆盖的 `/tmp` 子目录，切勿破坏 `readOnlyRootFilesystem: true` 与非 root `101:101` 权限边界。
 6. **适配 `NetworkPolicy` 选择器**：[`./hardened/networkpolicy.yaml`](./hardened/networkpolicy.yaml) 默认仅放行 `kubernetes.io/metadata.name: ingress-nginx` 命名空间访问 `8080/TCP`，以及 `kube-system` 命名空间的 `53/UDP`、`53/TCP` DNS 出站。若集群 Ingress Controller 位于其他命名空间（例如 `kube-system` 或 `gateway`），请同步更新 `namespaceSelector`。
 7. **确认集群插件前置条件**：使用 `HPA` 需确保集群已安装 `metrics-server`；使用 `NetworkPolicy` 需确保 CNI 插件（如 Cilium、Calico）支持并启用网络策略执行。
+
+## 进阶场景指南
+
+- 二级子路径（Sub-path）适配方案：[对象存储 OSS/CDN 与二级子路径指南](../../../../docs/guides/static-oss-cdn-and-subpath.md)
+- 流水线与离线迁移：[GitHub Actions 接入指南](../../../../docs/guides/ci-cd-github-actions.md)、[GitLab CI 接入指南](../../../../docs/guides/ci-cd-gitlab-ci.md)、[内网离线镜像导出导入指南](../../../../docs/guides/airgapped-offline-images.md)

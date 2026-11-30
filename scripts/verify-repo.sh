@@ -556,10 +556,33 @@ for sc in data["scenarios"]:
         if rid not in all_ids:
             errors.append(f"scenarios[{scid}] 引用了不存在的 ID: {rid}")
 
+# 5. 校验 guides（进阶场景指南）及覆盖 docs/guides/*.md
+guides = data.get("guides", [])
+guide_ids = set()
+guide_files = set()
+for g in guides:
+    gid = g.get("id", "")
+    gfile = g.get("file", "")
+    if not gid or gid in guide_ids:
+        errors.append(f"guides ID 缺失或重复: {gid}")
+    guide_ids.add(gid)
+    if not gfile or not os.path.isfile(os.path.join(root, gfile)):
+        errors.append(f"guides[{gid}].file 文件不存在: {gfile}")
+    else:
+        guide_files.add(gfile)
+
+guides_dir = os.path.join(root, "docs", "guides")
+if os.path.isdir(guides_dir):
+    for fn in sorted(os.listdir(guides_dir)):
+        if fn.endswith(".md") and os.path.isfile(os.path.join(guides_dir, fn)):
+            rel = f"docs/guides/{fn}"
+            if rel not in guide_files:
+                errors.append(f"指南文档未收录至 catalog.json guides: {rel}")
+
 if errors:
     print("\n".join(errors))
     sys.exit(1)
-print(f"OK:{len(base_ids)}:{len(data['templates'])}:{len(data['scenarios'])}")
+print(f"OK:{len(base_ids)}:{len(data['templates'])}:{len(data['scenarios'])}:{len(guides)}")
 PYEOF
   )"; then
     while IFS= read -r line; do
@@ -569,7 +592,7 @@ PYEOF
   fi
 
   local summary_counts="${out#OK:}"
-  log_pass "catalog.json 结构、全路径存在性与覆盖完整性校验通过（${summary_counts//:/ \/ }：基础镜像/模板组合/场景）"
+  log_pass "catalog.json 结构、全路径存在性与覆盖完整性校验通过（${summary_counts//:/ \/ }：基础镜像/模板组合/场景/进阶指南）"
 }
 
 main() {

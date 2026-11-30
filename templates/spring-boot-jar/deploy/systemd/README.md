@@ -236,7 +236,7 @@ done
 
 1. **替换应用标识与标准路径**：按需将服务名 `spring-boot-jar`、安装基目录 `/opt/spring-boot-jar`、配置路径 `/etc/spring-boot-jar/app.env` 与低权用户名 `springapp` 统一替换为自有服务命名。
 2. **核对 JDK 安装路径**：各 `.service` 默认使用 `/usr/bin/java`；若目标宿主机 JDK 安装在自定义目录（如 `/opt/jdk-21/bin/java`），请同步调整 `ExecStart=` 路径或创建系统级软链。
-3. **检查本地文件写入需求（`hardened` 重点核对）**：`hardened` 服务单元启用了 `ProtectSystem=strict`，除 `/tmp`（私有挂载）外全盘只读；若自有应用确需向磁盘持久化上传文件或日志目录，请在 `[Service]` 段按最小路径放行 `ReadWritePaths=/var/lib/your-app`。
+3. **检查本地文件写入、文件日志与 HeapDump 清理（`hardened` 重点核对）**：`hardened` 服务单元启用了 `ProtectSystem=strict`，除 `/tmp`（私有挂载）外全盘只读；若自有应用通过 `logging.file.name` 输出文件日志，或持久化上传文件/OOM HeapDump，请在 `[Service]` 段按最小路径放行 `ReadWritePaths=/opt/spring-boot-jar/logs /opt/spring-boot-jar/data`（属主需归属 `springapp`），并配合宿主机 `logrotate` 或定期清理策略防止 `.hprof` 大文件撑爆磁盘。
 4. **配置 Actuator 与管理端口**：确保自有项目已引入 `spring-boot-starter-actuator` 且启用 `server.shutdown=graceful` 与探针开关（`management.endpoint.health.probes.enabled=true`），不在 `application.yml` 中硬编码固定端口，由 `app.env` 统一注入 `SERVER_PORT` 与 `MANAGEMENT_SERVER_PORT`。
-5. **配置 Nginx 域名与 HTTPS 证书**：将 `nginx.conf` 中的 `server_name _;` 替换为实际公网域名，解除注释并配置有效 TLS 证书与 HTTP 跳转 HTTPS 规则；仅在全站启用 HTTPS 后取消注释 `Strict-Transport-Security` 响应头。
+5. **配置 Nginx 域名与 HTTPS 跳转**：将 `nginx.conf` 中的 `server_name _;` 替换为实际公网域名，解除注释并配置有效 TLS 证书与 80 端口 `return 301 https://$host$request_uri;`；开启 HTTPS 后再取消注释 `Strict-Transport-Security`，若在个别 `location` 内新增 `add_header`，需显式重新声明继承外层安全头。
 6. **注入外部有状态依赖**：遵循**单应用交付**原则，将数据库、缓存与对象存储的连接串及访问凭据写入宿主机受控的 `app.env`（保持 `0640` 权限），切勿硬编码进仓库或脚本中。

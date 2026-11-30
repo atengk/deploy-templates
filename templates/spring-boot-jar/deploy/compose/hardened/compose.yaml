@@ -28,9 +28,9 @@ services:
       # 默认使用具名卷自动继承镜像目录属主（10001:10001），保证零前置手工 chown 即可写入 GC/OOM 日志与数据
       - app_logs:/opt/app/logs:rw
       - app_data:/opt/app/data:rw
-      # 生产宿主机绑定挂载参考（使用前需提前创建目录并执行 sudo chown -R 10001:10001 ./logs ./data）：
-      # - ./config:/opt/app/config:ro
-      # - ./logs:/opt/app/logs:rw
+      # 生产宿主机绑定挂载与外部配置文件参考：
+      # - ./config:/opt/app/config:ro  # 放置 application-<profile>.yml（10001 需可读，建议 0644 或 10001 属组 0440）
+      # - ./logs:/opt/app/logs:rw      # 绑定挂载须先执行：sudo chown -R 10001:10001 ./logs ./data
       # - ./data:/opt/app/data:rw
     ports:
       # 仅对外暴露业务端口，管理端口 8081 仅限容器内部探针与内网隔离访问，严禁暴露至宿主机公网

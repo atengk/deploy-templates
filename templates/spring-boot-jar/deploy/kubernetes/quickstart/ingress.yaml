@@ -6,6 +6,14 @@ metadata:
     app.kubernetes.io/name: spring-boot-jar
     app.kubernetes.io/component: backend
     app.kubernetes.io/part-of: spring-boot-jar
+  # 常用 Ingress Controller 注解参考（启用 TLS、上传大小与长连接超时时按需取消注释）：
+  # annotations:
+  #   nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+  #   nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+  #   nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+  #   nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+  #   cert-manager.io/cluster-issuer: "letsencrypt-prod"
 spec:
   ingressClassName: nginx
   # 启用 HTTPS 时取消下方 tls 注释并配置对应 TLS 证书 Secret

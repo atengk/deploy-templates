@@ -73,6 +73,40 @@ jobs:
           test -s "${TMP_EXPORT}/jre-base/base-images/openjdk21-jre/Dockerfile"
           test -x "${TMP_EXPORT}/jre-base/base-images/openjdk21-jre/build.sh"
 
+          # 验证 --layout project 独立项目平整化导出与相对路径收敛
+          bash scripts/export-template.sh --export spring-boot-jar/docker/hardened/artifact --layout project --out "${TMP_EXPORT}/proj-sb-docker"
+          test -s "${TMP_EXPORT}/proj-sb-docker/DEPLOY-README.md"
+          test -s "${TMP_EXPORT}/proj-sb-docker/Dockerfile.artifact"
+          test -s "${TMP_EXPORT}/proj-sb-docker/Dockerfile.artifact.dockerignore"
+          test -x "${TMP_EXPORT}/proj-sb-docker/entrypoint.sh"
+          ! grep -q "deploy/docker/" "${TMP_EXPORT}/proj-sb-docker/Dockerfile.artifact"
+          ! grep -q "app/target/" "${TMP_EXPORT}/proj-sb-docker/Dockerfile.artifact"
+
+          bash scripts/export-template.sh --export spring-boot-jar/compose/hardened/source --layout project --out "${TMP_EXPORT}/proj-sb-compose"
+          test -s "${TMP_EXPORT}/proj-sb-compose/DEPLOY-README.md"
+          test -s "${TMP_EXPORT}/proj-sb-compose/compose.yaml"
+          test -s "${TMP_EXPORT}/proj-sb-compose/Dockerfile"
+          test -s "${TMP_EXPORT}/proj-sb-compose/.dockerignore"
+          test -x "${TMP_EXPORT}/proj-sb-compose/entrypoint.sh"
+          ! grep -qE '(\.\./\.\./\.\.|deploy/docker/)' "${TMP_EXPORT}/proj-sb-compose/compose.yaml"
+          ! grep -qE '(app/pom\.xml|app/src|deploy/docker/)' "${TMP_EXPORT}/proj-sb-compose/Dockerfile"
+          ! grep -qE '^deploy/' "${TMP_EXPORT}/proj-sb-compose/.dockerignore"
+
+          bash scripts/export-template.sh --export vue3-pnpm/compose/production/artifact --layout project --out "${TMP_EXPORT}/proj-vue-compose"
+          test -s "${TMP_EXPORT}/proj-vue-compose/DEPLOY-README.md"
+          test -s "${TMP_EXPORT}/proj-vue-compose/compose.yaml"
+          test -s "${TMP_EXPORT}/proj-vue-compose/Dockerfile.artifact"
+          test -s "${TMP_EXPORT}/proj-vue-compose/Dockerfile.artifact.dockerignore"
+          test -s "${TMP_EXPORT}/proj-vue-compose/nginx.conf"
+          test -x "${TMP_EXPORT}/proj-vue-compose/docker-entrypoint.sh"
+          ! grep -qE '(\.\./\.\./\.\.|app/dist|deploy/docker/)' "${TMP_EXPORT}/proj-vue-compose/compose.yaml"
+          ! grep -qE '(app/dist|deploy/docker/)' "${TMP_EXPORT}/proj-vue-compose/Dockerfile.artifact"
+
+          bash scripts/export-template.sh --export spring-boot-jar/kubernetes/hardened --layout project --out "${TMP_EXPORT}/proj-sb-k8s"
+          test -s "${TMP_EXPORT}/proj-sb-k8s/kubernetes/README.md"
+          test -s "${TMP_EXPORT}/proj-sb-k8s/kubernetes/hardened/kustomization.yaml"
+          test -s "${TMP_EXPORT}/proj-sb-k8s/kubernetes/hardened/secret.yaml.example"
+
   spring-boot-gate:
     name: Spring Boot 3 应用、基础镜像与容器门禁
     needs: repo-baseline

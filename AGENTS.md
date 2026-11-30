@@ -29,8 +29,11 @@ bash scripts/export-template.sh --list --stack <技术栈> --target <部署载�
 # 查看某个具体组合的最小模板包文件列表与改造提示（支持 --format json）
 bash scripts/export-template.sh --show <模板ID或基础镜像ID> --format json
 
-# 原样保真导出最小模板包至目标目录（自动带出跨目录依赖，自动剔除参考应用源码）
+# 保留仓库相对路径导出最小模板包（默认 --layout repo，自动带出跨目录依赖，自动剔除参考应用源码）
 bash scripts/export-template.sh --export <模板ID或基础镜像ID> --out <目标目录>
+
+# 平整化导出至独立业务项目（--layout project：扁平输出至目标目录、自动去重并剥离 .dockerignore 中 deploy/* 规则、自动收敛 Dockerfile*/compose.yaml 相对路径，并附带 DEPLOY-README.md）
+bash scripts/export-template.sh --export <模板ID或基础镜像ID> --layout project --out <目标目录>
 ```
 
 ### 3. 五维快速选型决策流
@@ -55,8 +58,9 @@ bash scripts/export-template.sh --export <模板ID或基础镜像ID> --out <目�
 ### 4. 迁移至业务项目时的强制安全与改造检查
 
 - 必须读取目标条目在 `catalog.json` 中的 `migrationNotes` 及对应载体 `README.md` 底部《迁移改造清单》。
-- 保留跨目录上下文提示：例如 `compose.yaml` 默认引用 `../docker/<tier>/Dockerfile*` 与入口脚本，`Dockerfile` 默认从技术栈根目录读取 `app/`，复制到独立业务仓库根目录后须按提示收敛相对路径。
-- **安全红线**：`hardened` 上线前必须将浮动标签替换为不可变版本标签或 `@sha256:...` Digest；严禁在 `hardened` 启用远程调试；严禁将真实 `.env` 或明文凭据写入镜像与代码库。
+- 如面向独立业务仓库根目录直接落地，优先使用 `--layout project` 导出（已自动完成路径收敛并附带 `DEPLOY-README.md` / `<target>/README.md`）；如采用 `--layout repo`，需手动收敛 `compose.yaml`（`../docker/<tier>/Dockerfile*`）与 `Dockerfile`（`app/`）相对路径。
+- 跨载体与流水线集成场景（GitHub Actions / GitLab CI 接入、无外网内网离线镜像导出导入、Vue 3 纯静态 OSS/CDN 托管与二级子路径 `base` / 用户态 Nginx `nginx -p`），优先查阅 `catalog.json` `guides[]` 收录的 [`docs/guides/`](./docs/guides) 专项指南。
+- **安全红线**：`hardened` 上线前必须将浮动标签替换为不可变版本标签或 `@sha256:...` Digest；严禁在 `hardened` 启用远程调试；严禁将真实 `.env`、真实凭据或未脱敏的 `secret.yaml.example` 占位秘钥提交至版本库（Kubernetes 秘钥须通过带外命令 / ExternalSecrets / SealedSecrets 注入）。
 
 ---
 
@@ -64,12 +68,13 @@ bash scripts/export-template.sh --export <模板ID或基础镜像ID> --out <目�
 
 ### 1. 仓库拓扑与架构边界
 
-在修改仓库前，请对照阅读 [`docs/adr/`](./docs/adr)（[ADR-0001](./docs/adr/0001-self-contained-verifiable-templates.md) 至 [ADR-0011](./docs/adr/0011-catalog-and-bundle-discoverability.md)）：
+在修改仓库前，请对照阅读 [`docs/adr/`](./docs/adr)（[ADR-0001](./docs/adr/0001-self-contained-verifiable-templates.md) 至 [ADR-0012](./docs/adr/0012-project-layout-export-and-production-guides.md)）：
 
 - **`base-images/<name>/`**：**基础运行镜像**（与下游应用镜像解耦，固化 OS 补丁、非 root 用户、时区、`tini` 与自验收脚本 `build.sh`）。
 - **`templates/<stack>/app/`**：每个**技术栈**唯一共享的极简**参考应用**，仅用于真实构建与健康检查验证，严禁演进为复杂业务工程。
 - **`templates/<stack>/deploy/<target>/<tier>/`**：**独立等级副本**，严禁跨等级隐式继承拼装（禁止引入 Helm / Overlay 黑盒）。
-- **`catalog.json`**：全仓结构化单一真相源，任何文件增删或新栈接入必须同步维护。
+- **`docs/guides/`**：跨载体专项操作与消费端 CI/CD 集成指南目录，所有 `.md` 文件必须同步登记至 `catalog.json` `guides[]`。
+- **`catalog.json`**：全仓结构化单一真相源，任何文件增删（含 `.example` 模板与 `docs/guides/*.md`）或新栈接入必须同步维护。
 - **`scripts/`**：公共日志、Python 探测与明文凭据扫描函数统一收口在 [`scripts/lib/common.sh`](./scripts/lib/common.sh)，严禁重复复制。
 - **`.github/workflows/`**：
   - `ci.yml` 与 `verify.yml`：仅执行质量与安全门禁（最小权限 `contents: read`，绝不推送镜像或创建 Release）；

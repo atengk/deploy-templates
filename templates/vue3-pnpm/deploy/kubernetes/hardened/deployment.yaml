@@ -26,6 +26,20 @@ spec:
         app.kubernetes.io/part-of: vue3-pnpm
     spec:
       terminationGracePeriodSeconds: 30
+      # 若从私有镜像仓库拉取，请创建 docker-registry Secret 并取消下方注释：
+      # imagePullSecrets:
+      #   - name: regcred
+      # 多副本高可用打散：优先调度至不同节点（单节点集群亦可调度；严格集群可改为 requiredDuringSchedulingIgnoredDuringExecution）
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: vue3-pnpm
+                    app.kubernetes.io/component: frontend
+                topologyKey: kubernetes.io/hostname
       # 前端静态容器无需访问 Kubernetes API，禁用 ServiceAccount Token 自动挂载与多余服务链接环境变量
       automountServiceAccountToken: false
       enableServiceLinks: false

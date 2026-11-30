@@ -5,17 +5,20 @@
 ## 30 秒按场景选型与快速导出
 
 > [!TIP]
-> **给人类开发者/运维人员与 AI Agent 的最快入口**：无需通读全文，先按你当前的目标**部署载体**与约束条件从下表直达目标目录，或使用结构化清单 [`catalog.json`](./catalog.json) 与导出脚本 [`scripts/export-template.sh`](./scripts/export-template.sh)（Agent 协作用法见 [`AGENTS.md`](./AGENTS.md)）一键获取无遗漏的**最小模板包**。
+> **给人类开发者/运维人员与 AI Agent 的最快入口**：无需通读全文，先按你当前的目标**部署载体**与约束条件从下表直达目标目录，或使用结构化清单 [`catalog.json`](./catalog.json) 与导出脚本 [`scripts/export-template.sh`](./scripts/export-template.sh)（Agent 协作用法见 [`AGENTS.md`](./AGENTS.md)）一键导出**最小模板包**（附加 `--layout project` 可自动平整目录并收敛 Docker/Compose 相对路径，直接适配独立业务仓库根目录）。
 
 | 你的当前场景与约束 | 推荐模板组合（技术栈 / 载体 / 等级） | 直达入口与一键提取命令 |
 | :--- | :--- | :--- |
-| **本地 1 分钟快速体验启动** | `quickstart` + Docker Compose | [Spring Boot Compose](./templates/spring-boot-jar/deploy/compose/quickstart/compose.yaml) / [Vue 3 Compose](./templates/vue3-pnpm/deploy/compose/quickstart/compose.yaml)<br>`bash scripts/export-template.sh --export spring-boot-jar/compose/quickstart/source --out ./out` |
-| **CI 已先编出 Jar / `dist/`，免工具链秒级封镜** | `production` / `hardened` + **产物构建**（`Dockerfile.artifact`） | [Spring Boot Docker](./templates/spring-boot-jar/deploy/docker/README.md) / [Vue 3 Docker](./templates/vue3-pnpm/deploy/docker/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/docker/hardened/artifact --out ./out` |
-| **传统 Linux 虚机（有 `root` 与 `systemd`，不上容器）** | `systemd` 托管（`production` / `hardened`） | [Spring Boot `systemd`](./templates/spring-boot-jar/deploy/systemd/README.md) / [Vue 3 `systemd`](./templates/vue3-pnpm/deploy/systemd/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/systemd/production --out ./out` |
-| **受限 Linux 主机（无 `root` 且无 `systemd`）** | `shell` 脚本托管（单根目录 `app.sh`） | [Spring Boot `shell`](./templates/spring-boot-jar/deploy/shell/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/shell/production --out ./out` |
-| **高安全合规 Kubernetes 线上部署** | `kubernetes` + `hardened`（只读 / 网络隔离） | [Spring Boot K8s](./templates/spring-boot-jar/deploy/kubernetes/README.md) / [Vue 3 K8s](./templates/vue3-pnpm/deploy/kubernetes/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/kubernetes/hardened --out ./out` |
+| **本地 1 分钟快速体验启动** | `quickstart` + Docker Compose | [Spring Boot Compose](./templates/spring-boot-jar/deploy/compose/quickstart/compose.yaml) / [Vue 3 Compose](./templates/vue3-pnpm/deploy/compose/quickstart/compose.yaml)<br>`bash scripts/export-template.sh --export spring-boot-jar/compose/quickstart/source --layout project --out ./out` |
+| **CI 已先编出 Jar / `dist/`，免工具链秒级封镜** | `production` / `hardened` + **产物构建**（`Dockerfile.artifact`） | [Spring Boot Docker](./templates/spring-boot-jar/deploy/docker/README.md) / [Vue 3 Docker](./templates/vue3-pnpm/deploy/docker/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/docker/hardened/artifact --layout project --out ./out` |
+| **传统 Linux 虚机（有 `root` 与 `systemd`，不上容器）** | `systemd` 托管（`production` / `hardened`） | [Spring Boot `systemd`](./templates/spring-boot-jar/deploy/systemd/README.md) / [Vue 3 `systemd`](./templates/vue3-pnpm/deploy/systemd/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/systemd/production --layout project --out ./out` |
+| **受限 Linux 主机（无 `root` 且无 `systemd`）** | `shell` 脚本托管（单根目录 `app.sh`） | [Spring Boot `shell`](./templates/spring-boot-jar/deploy/shell/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/shell/production --layout project --out ./out` |
+| **高安全合规 Kubernetes 线上部署** | `kubernetes` + `hardened`（只读 / 网络隔离） | [Spring Boot K8s](./templates/spring-boot-jar/deploy/kubernetes/README.md) / [Vue 3 K8s](./templates/vue3-pnpm/deploy/kubernetes/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/kubernetes/hardened --layout project --out ./out` |
+| **自有业务仓库接入 CI/CD 流水线** | 消费端外部编译 + `Dockerfile.artifact` 推送与更新 | [`ci-cd-github-actions.md`](./docs/guides/ci-cd-github-actions.md) / [`ci-cd-gitlab-ci.md`](./docs/guides/ci-cd-gitlab-ci.md) |
+| **纯静态 Vue 3 托管 OSS/CDN 或二级子路径** | `dist/` 直传对象存储、`base` 前缀与用户态 `nginx -p` | [`static-oss-cdn-and-subpath.md`](./docs/guides/static-oss-cdn-and-subpath.md) |
+| **无外网内网机器离线迁移镜像** | 双架构基础镜像与参考镜像 `save/load` 与私有仓导入 | [`airgapped-offline-images.md`](./docs/guides/airgapped-offline-images.md) |
 | **国内服务器拉取镜像或构建受限** | 阿里云 ACR 国内镜像源 + 加速构建参数 | 见下方 [阿里云 ACR 国内镜像源](#2-阿里云-acr-国内镜像源国内加速拉取) 与 `APP_IMAGE` / `BASE_*_IMAGE` 覆盖 |
-| **自建或复用统一企业基础运行镜像底座** | `openjdk21-jre` / `nginx-unprivileged` | [`base-images/openjdk21-jre`](./base-images/openjdk21-jre/README.md) / [`base-images/nginx-unprivileged`](./base-images/nginx-unprivileged/README.md)<br>`bash scripts/export-template.sh --export openjdk21-jre --out ./out` |
+| **自建或复用统一企业基础运行镜像底座** | `openjdk21-jre` / `nginx-unprivileged` | [`base-images/openjdk21-jre`](./base-images/openjdk21-jre/README.md) / [`base-images/nginx-unprivileged`](./base-images/nginx-unprivileged/README.md)<br>`bash scripts/export-template.sh --export openjdk21-jre --layout project --out ./out` |
 
 ```bash
 # 查看全仓按场景选型列表或过滤检索所有组合
@@ -228,8 +231,9 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 │   ├── openjdk21-jre/               # Spring Boot 3 加固 JRE 基础运行镜像与自验收脚本
 │   └── nginx-unprivileged/          # Vue 3 非特权 Nginx 基础运行镜像与自验收脚本
 ├── docs/
-│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0011）
-│   └── agents/                      # 领域建模与 Issue 分诊协作规范
+│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0012）
+│   ├── agents/                      # 领域建模与 Issue 分诊协作规范
+│   └── guides/                      # 消费端 CI/CD 接入、离线镜像迁移与 OSS/子路径专项指南
 ├── scripts/
 │   ├── lib/
 │   │   └── common.sh                # 公共日志、Python 探测与明文凭据扫描函数库
@@ -258,6 +262,12 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
     - [ADR-0009：以 GHCR 为主源并接入阿里云 ACR 非阻断国内镜像源](./docs/adr/0009-aliyun-acr-non-blocking-domestic-mirror.md)
     - [ADR-0010：发版流水线单次预构建与产物装配](./docs/adr/0010-single-build-artifact-assembly-in-release.md)
     - [ADR-0011：引入根目录 catalog.json 与保真导出脚本提升人机可发现性](./docs/adr/0011-catalog-and-bundle-discoverability.md)
+    - [ADR-0012：导出脚本新增独立项目布局与专项实战指南体系](./docs/adr/0012-project-layout-export-and-production-guides.md)
+  - 进阶专项指南：
+    - [消费端 GitHub Actions 接入指南](./docs/guides/ci-cd-github-actions.md)
+    - [消费端 GitLab CI 接入指南](./docs/guides/ci-cd-gitlab-ci.md)
+    - [内网离线镜像导出导入指南](./docs/guides/airgapped-offline-images.md)
+    - [对象存储 OSS/CDN 与二级子路径指南](./docs/guides/static-oss-cdn-and-subpath.md)
   - 代理协作指南：[`AGENTS.md`](./AGENTS.md)、[`domain.md`](./docs/agents/domain.md)、[`issue-tracker.md`](./docs/agents/issue-tracker.md)、[`triage-labels.md`](./docs/agents/triage-labels.md)
   - 工程基线文件：[`.gitattributes`](./.gitattributes)、[`.editorconfig`](./.editorconfig)、[`.gitignore`](./.gitignore)
 

@@ -125,9 +125,14 @@ images:
 将本目录模板迁移至自有 Kubernetes 集群或 Spring Boot 3 项目时，请逐项核对以下清单：
 
 1. **单目录拷贝**：根据目标安全基线，完整拷贝 `quickstart/`、`production/` 或 `hardened/` 目录至自有部署仓库（若仅需原生 `kubectl apply -f`，可移除 `kustomization.yaml` 并直接在 `deployment.yaml` 中替换镜像坐标）。
-2. **锁定镜像坐标**：在 `kustomization.yaml` 的 `images:` 块中将 `newName` 替换为自有镜像仓库地址；`hardened` 上线前必须锁定不可变版本标签或 `digest`。
-3. **分离注入敏感外部依赖**：遵循**单应用交付**边界，切勿将数据库密码、缓存口令或 API Token 写入 `configmap.yaml`；请通过独立 Kubernetes `Secret` 配合 `envFrom` 或 `secretKeyRef` 注入，并在接入外部数据库或 OpenTelemetry Collector（如 `4318/TCP`）时同步在 [`./hardened/networkpolicy.yaml`](./hardened/networkpolicy.yaml) 中追加对应 `egress` 规则。
-4. **核对 JVM 参数与内存限额**：`production` 与 `hardened` 均通过 `configmap.yaml` 的 `JAVA_OPTS` 传递内存百分比参数（覆盖镜像内 `DEFAULT_JVM_OPTS`），如调整 Pod `resources.limits.memory`，请同步评估 `-XX:MaxRAMPercentage`（默认 `65.0`）。
-5. **调整 `Ingress` 域名与 TLS 证书**：将 `ingress.yaml` 中的占位域名 `spring-boot.example.com` 替换为实际域名，核对集群 `ingressClassName`（默认 `nginx`），并取消 `tls:` 注释挂载受管 HTTPS 证书 Secret。
+2. **锁定镜像坐标与私有仓拉取凭据**：在 `kustomization.yaml` 的 `images:` 块中将 `newName` 替换为自有镜像仓库地址；`hardened` 上线前必须锁定不可变版本标签或 `digest`；若使用需要认证的私有仓库，请在 `deployment.yaml` 取消 `# imagePullSecrets:` 注释并预先在命名空间内创建 `registry-pull-secret`。
+3. **分离注入敏感外部依赖**：遵循**单应用交付**边界，切勿将数据库密码、缓存口令或 API Token 写入 `configmap.yaml`；请参考同目录下的 `secret.yaml.example`（该示例故意未加入 `kustomization.yaml` 的 `resources:`，以防空壳或占位密钥误入集群）通过独立命令、ExternalSecrets 或 SealedSecrets 创建真实 `Secret`，随后取消 `deployment.yaml` 中的 `# - secretRef:` 注释；接入外部数据库或 OpenTelemetry Collector（如 `4318/TCP`）时同步在 [`./hardened/networkpolicy.yaml`](./hardened/networkpolicy.yaml) 中追加对应 `egress` 规则。
+4. **核对 JVM 参数、反亲和调度与停机宽限**：`production` 与 `hardened` 均通过 `configmap.yaml` 的 `JAVA_OPTS` 传递内存百分比参数（覆盖镜像内 `DEFAULT_JVM_OPTS`），如调整 Pod `resources.limits.memory`，请同步评估 `-XX:MaxRAMPercentage`（默认 `65.0`）；两档高可用清单已默认开启 `preferredDuringSchedulingIgnoredDuringExecution` 软反亲和（多节点集群若需严格分散，可切换为 `requiredDuringSchedulingIgnoredDuringExecution`）；若业务接口需要调大 `spring.lifecycle.timeout-per-shutdown-phase`，请同步调大 `deployment.yaml` 的 `terminationGracePeriodSeconds`。
+5. **调整 `Ingress` 域名、注解与 TLS 证书**：将 `ingress.yaml` 中的占位域名 `spring-boot.example.com` 替换为实际域名，按需解除 `ingress.yaml` 中上传大小（`proxy-body-size`）、超时、`force-ssl-redirect` 与 `cert-manager.io/cluster-issuer` 注解，核对集群 `ingressClassName`（默认 `nginx`），并取消 `tls:` 注释挂载受管 HTTPS 证书 Secret。
 6. **规划读写分离挂载与持久化**：`hardened` 默认以 `emptyDir` 挂载 `/tmp`、`/opt/app/tmp`、`/opt/app/logs` 与 `/opt/app/data`；如需跨 Pod 重建保留 GC 日志、OOM HeapDump 或本地数据，请在 [`./hardened/deployment.yaml`](./hardened/deployment.yaml) 注释处替换为 `persistentVolumeClaim`。
 7. **适配 `NetworkPolicy` 选择器与插件前置条件**：若集群 Ingress Controller 不在 `ingress-nginx` 命名空间，或监控组件不在 `monitoring` 命名空间，请调整 `networkpolicy.yaml` 的 `namespaceSelector`；使用 `HPA` 需确保集群已安装 `metrics-server`，使用 `NetworkPolicy` 需确保 CNI 插件（如 Cilium、Calico）已启用网络策略执行。
+
+## 进阶场景指南
+
+- 流水线推送镜像并回填 Kustomize 版本标签：[GitHub Actions 接入指南](../../../../docs/guides/ci-cd-github-actions.md)、[GitLab CI 接入指南](../../../../docs/guides/ci-cd-gitlab-ci.md)
+- 无外网集群离线镜像导入私有库：[内网离线镜像导出导入指南](../../../../docs/guides/airgapped-offline-images.md)

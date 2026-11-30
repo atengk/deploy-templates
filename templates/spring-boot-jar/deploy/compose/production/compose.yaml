@@ -33,6 +33,10 @@ services:
       APP_MESSAGE: "${APP_MESSAGE:-Spring Boot 3 参考应用（生产级）}"
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       EXTERNAL_API_URL: ${EXTERNAL_API_URL:-}
+      # SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+    # 挂载外部多环境配置目录（如放入 application-prod.yml，文件保持 0644 或属组 10001 只读 0440）：
+    # volumes:
+    #   - ./config:/opt/app/config:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS --max-time 3 http://127.0.0.1:$${MANAGEMENT_SERVER_PORT:-8081}/actuator/health/readiness || exit 1"]
       interval: 15s

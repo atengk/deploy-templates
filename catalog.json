@@ -567,6 +567,7 @@
         "templates/spring-boot-jar/deploy/kubernetes/production/ingress.yaml",
         "templates/spring-boot-jar/deploy/kubernetes/production/kustomization.yaml",
         "templates/spring-boot-jar/deploy/kubernetes/production/pdb.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/production/secret.yaml.example",
         "templates/spring-boot-jar/deploy/kubernetes/production/service.yaml"
       ],
       "migrationNotes": [
@@ -595,6 +596,7 @@
         "templates/spring-boot-jar/deploy/kubernetes/hardened/kustomization.yaml",
         "templates/spring-boot-jar/deploy/kubernetes/hardened/networkpolicy.yaml",
         "templates/spring-boot-jar/deploy/kubernetes/hardened/pdb.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/secret.yaml.example",
         "templates/spring-boot-jar/deploy/kubernetes/hardened/service.yaml",
         "templates/spring-boot-jar/deploy/kubernetes/hardened/servicemonitor.yaml"
       ],
@@ -1087,6 +1089,40 @@
       "title": "统一构建或复用企业基础运行镜像底座",
       "matchCondition": "希望先预置统一 OS 补丁、时区、字体、非 root 与 tini 底座供多项目复用",
       "recommendedIds": ["openjdk21-jre", "nginx-unprivileged"]
+    }
+  ],
+  "guides": [
+    {
+      "id": "ci-cd-github-actions",
+      "title": "消费端 GitHub Actions 接入指南",
+      "summary": "Spring Boot 3 与 Vue 3 业务仓库外部产物构建、Dockerfile.artifact 封镜、多架构推送与 Kustomize 镜像版本更新参考",
+      "file": "docs/guides/ci-cd-github-actions.md",
+      "stacks": ["spring-boot-jar", "vue3-pnpm"],
+      "targets": ["docker", "compose", "kubernetes"]
+    },
+    {
+      "id": "ci-cd-gitlab-ci",
+      "title": "消费端 GitLab CI 接入指南",
+      "summary": "面向内网 GitLab Runner 的产物构建、私有镜像仓库推送、SSH 原子发布与自动回滚流水线参考",
+      "file": "docs/guides/ci-cd-gitlab-ci.md",
+      "stacks": ["spring-boot-jar", "vue3-pnpm"],
+      "targets": ["docker", "compose", "systemd", "shell", "kubernetes"]
+    },
+    {
+      "id": "airgapped-offline-images",
+      "title": "无外网内网机器离线镜像导出导入指南",
+      "summary": "多架构基础运行镜像与参考应用镜像 docker save/load 归档流转、私有仓导入及校验清单",
+      "file": "docs/guides/airgapped-offline-images.md",
+      "stacks": ["spring-boot-jar", "vue3-pnpm"],
+      "targets": ["docker", "compose", "kubernetes"]
+    },
+    {
+      "id": "static-oss-cdn-and-subpath",
+      "title": "前端纯静态 OSS/CDN 托管、二级子路径与用户态 Nginx 指南",
+      "summary": "无容器对象存储静态托管缓存策略、Vue 3 二级子路径 base/Nginx 适配及无 root 用户态 nginx -p 托管方案",
+      "file": "docs/guides/static-oss-cdn-and-subpath.md",
+      "stacks": ["vue3-pnpm"],
+      "targets": ["docker", "compose", "systemd", "kubernetes"]
     }
   ]
 }

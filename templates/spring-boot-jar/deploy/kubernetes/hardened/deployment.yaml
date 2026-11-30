@@ -32,6 +32,20 @@ spec:
     spec:
       # preStop(5s) + Spring Boot 20s 优雅停机宽限期 + 5s 缓冲 = 30s
       terminationGracePeriodSeconds: 30
+      # 若从私有镜像仓库拉取，请创建 docker-registry Secret 并取消下方注释：
+      # imagePullSecrets:
+      #   - name: regcred
+      # 多副本高可用打散：优先调度至不同节点（单节点集群亦可调度；严格集群可改为 requiredDuringSchedulingIgnoredDuringExecution）
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: spring-boot-jar
+                    app.kubernetes.io/component: backend
+                topologyKey: kubernetes.io/hostname
       # 应用无需访问 Kubernetes API，禁用 ServiceAccount Token 自动挂载与多余服务链接环境变量
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -59,6 +73,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: spring-boot-jar-config
+            # 若需注入数据库密码、API 密钥等敏感凭据，请按 ./secret.yaml.example 创建 Secret 后取消下方注释：
+            # - secretRef:
+            #     name: spring-boot-jar-secret
           # 容器级最小特权加固：禁止提权、启用只读根文件系统、移除全部 Linux Capabilities
           securityContext:
             allowPrivilegeEscalation: false

@@ -94,9 +94,9 @@ bash templates/spring-boot-jar/deploy/shell/hardened/app.sh restart
 bash templates/spring-boot-jar/deploy/shell/hardened/app.sh stop
 ```
 
-### 3. 在途 `console.log` 外置 `logrotate` 参考配置
+### 3. 在途 `console.log` 外置 `logrotate` 与非 root 进程保活方案
 
-`app.sh` 会在每次 `start` 前自动按 `CONSOLE_LOG_MAX_MB`（默认 `50` MB）轮转 `console.log`，绝不使用会截断 `SIGTERM` 信号的管道日志。若应用长期连续运行不停机且标准输出流量较大，建议配合宿主机 `logrotate` 启用 `copytruncate` 切割（切勿修改应用重启信号）：
+`app.sh` 会在每次 `start` 前自动按 `CONSOLE_LOG_MAX_MB`（默认 `50` MB）轮转 `console.log`，绝不使用会截断 `SIGTERM` 信号的管道日志。若应用长期连续运行不停机且标准输出流量较大，建议配合 `logrotate` 启用 `copytruncate` 切割（无 `root` 权限时务必通过 `-s` 指定用户态状态文件）：
 
 ```text
 /var/log/spring-boot-jar/console.log   # 或替换为实际 ${APP_HOME}/logs/console.log 绝对路径
@@ -110,6 +110,27 @@ bash templates/spring-boot-jar/deploy/shell/hardened/app.sh stop
   delaycompress
   copytruncate
 }
+```
+
+非 root 执行周期轮转（加入用户 `crontab -e`）：
+
+```bash
+logrotate -s "${HOME}/.local/state/logrotate-app.status" "${HOME}/apps/spring-boot-jar/logrotate-app.conf"
+```
+
+#### 无 `root` 权限下的开机自启与进程保活（`crontab` / `systemd --user`）
+
+`shell` 载体默认使用轻量进程生命周期管理（无额外守护进程依赖），生产中可通过以下两种无 `root` 方案补齐开机自启与异常拉起：
+
+1. **优先方案（宿主机支持 systemd 且管理员已开启 linger）**：执行 `sudo loginctl enable-linger <用户名>` 后，可结合 `systemd --user`（`~/.config/systemd/user/*.service`）以用户态享受与系统级等价的 `Restart=on-failure` 托管能力。
+2. **纯非 root `crontab` 开机与巡检保活示例**（注意 cron 默认环境变量极简，务必在 `app.env` 显式锁定 `JAVA_CMD`，并引入维护锁文件以免人工停机维护时被误拉起）：
+
+```cron
+# 开机自启（cron 默认会注入当前用户的 $HOME，依赖 app.env 内显式设置的 JAVA_CMD 绝对路径）
+@reboot /bin/bash "$HOME/apps/spring-boot-jar/app.sh" start >/dev/null 2>&1
+
+# 每 2 分钟探测健康状态，若非维护态（无 maintenance.lock）且健康失败则执行拉起
+*/2 * * * * [ ! -f "$HOME/apps/spring-boot-jar/run/maintenance.lock" ] && ( /bin/bash "$HOME/apps/spring-boot-jar/healthcheck.sh" >/dev/null 2>&1 || /bin/bash "$HOME/apps/spring-boot-jar/app.sh" start >/dev/null 2>&1 )
 ```
 
 ## 隔离目录快速演练与静态检查
@@ -132,5 +153,5 @@ shellcheck templates/spring-boot-jar/deploy/shell/*/*.sh
 1. **定制单根目录与多实例隔离**：若同一宿主机需托管多个后端服务，只需为每个服务分别设置独立的 `APP_HOME`（例如 `${HOME}/apps/order-service` 与 `${HOME}/apps/billing-service`），所有 `PID`、锁、版本库与日志天然完全隔离。
 2. **锁定 JDK 路径**：若宿主机默认 `PATH` 中无 `java`，可在 `app.env` 中显式设置 `JAVA_CMD=/opt/jdk-21/bin/java` 或在执行脚本时传入环境变量 `JAVA_CMD`。
 3. **核对 Actuator 与优雅停机**：确保自有 Spring Boot 3 项目已引入 `spring-boot-starter-actuator`，开启 `server.shutdown=graceful` 与 `management.endpoint.health.probes.enabled=true`，且未在 `application.yml` 中写死端口，交由 `app.env` 统一注入 `SERVER_PORT` 与 `MANAGEMENT_SERVER_PORT`。
-4. **配置前置 Nginx（`production` / `hardened`）**：若对外暴露公网访问，建议配合系统或用户态 Nginx 引用同目录 `nginx.conf`，保留 `127.0.0.1:8080/8081` 回环监听与 `/actuator` 屏蔽规则，并按实际域名启用 TLS 证书与 HSTS 响应头。
+4. **配置前置 Nginx（`production` / `hardened`）**：若对外暴露公网访问，建议配合系统或用户态 Nginx（`nginx -p ~/.local/nginx -c ...`，需在 `nginx.conf` 中将 `listen 80;` 调整为 `>1024` 非特权端口如 `18080`）引用同目录 `nginx.conf`，保留 `127.0.0.1:8080/8081` 回环监听与 `/actuator` 屏蔽规则，并按实际域名启用 TLS 证书与 HSTS 响应头。
 5. **注入外部有状态依赖**：遵循**单应用交付**原则，将数据库、缓存与对象存储的连接串及访问凭据写入权限为 `0600` 的受控 `app.env`，切勿硬编码进脚本或代码库中。

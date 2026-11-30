@@ -27,7 +27,21 @@ spec:
     spec:
       # 配合 Spring Boot 20s 优雅停机宽限期与 5s preStop 摘除缓冲
       terminationGracePeriodSeconds: 30
-      # Pod 级非 root 安全上下文：对齐 production Dockerfile 中的专用用户 UID/GID 10001
+      # 若从私有镜像仓库拉取，请创建 docker-registry Secret 并取消下方注释：
+      # imagePullSecrets:
+      #   - name: regcred
+      # 多副本高可用打散：优先调度至不同节点（单节点集群亦可调度；严格集群可改为 requiredDuringSchedulingIgnoredDuringExecution）
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: spring-boot-jar
+                    app.kubernetes.io/component: backend
+                topologyKey: kubernetes.io/hostname
+      # Pod 级非 root 安全上下文：精确对齐 production Dockerfile 中的专用用户 UID/GID 10001
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -49,6 +63,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: spring-boot-jar-config
+            # 若需注入数据库密码、API 密钥等敏感凭据，请按 ./secret.yaml.example 创建 Secret 后取消下方注释：
+            # - secretRef:
+            #     name: spring-boot-jar-secret
           securityContext:
             allowPrivilegeEscalation: false
           resources:

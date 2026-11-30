@@ -19,6 +19,9 @@ spec:
         app.kubernetes.io/component: backend
         app.kubernetes.io/part-of: spring-boot-jar
     spec:
+      # 若从私有镜像仓库拉取，请创建 docker-registry Secret 并取消下方注释：
+      # imagePullSecrets:
+      #   - name: regcred
       containers:
         - name: spring-boot-jar
           image: ghcr.io/atengk/spring-boot-jar:quickstart
