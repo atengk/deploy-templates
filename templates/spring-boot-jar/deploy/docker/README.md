@@ -7,6 +7,8 @@
 
 > [!NOTE]
 > **首次使用、国内网络或离线/私有环境提示**：若本地与私有镜像库尚无基础运行镜像，请先在仓库根目录执行 `bash base-images/openjdk21-jre/build.sh` 预构建本地 `ghcr.io/atengk/openjdk21-jre:21-bookworm`；国内网络也可直接通过 `--build-arg BASE_JRE_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm` 切换阿里云 ACR 公开底座。
+>
+> **一键提取最小模板包**：如需将指定等级与构建形态的完整依赖（含 `.dockerignore` 与 `entrypoint.sh`）无遗漏导出至独立目录，请在仓库根目录执行 `bash scripts/export-template.sh --export spring-boot-jar/docker/<tier>/<source|artifact> --out <目标目录>`。
 
 ## 目录结构
 

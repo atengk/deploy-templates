@@ -2,6 +2,27 @@
 
 `deploy-templates` 是面向多**技术栈**与多**部署载体**的可验证中文参考部署模板库，提供清晰的成熟度分级与开箱可参考的工程交付基线。
 
+## 30 秒按场景选型与快速导出
+
+> [!TIP]
+> **给人类开发者/运维人员与 AI Agent 的最快入口**：无需通读全文，先按你当前的目标**部署载体**与约束条件从下表直达目标目录，或使用结构化清单 [`catalog.json`](./catalog.json) 与导出脚本 [`scripts/export-template.sh`](./scripts/export-template.sh)（Agent 协作用法见 [`AGENTS.md`](./AGENTS.md)）一键获取无遗漏的**最小模板包**。
+
+| 你的当前场景与约束 | 推荐模板组合（技术栈 / 载体 / 等级） | 直达入口与一键提取命令 |
+| :--- | :--- | :--- |
+| **本地 1 分钟快速体验启动** | `quickstart` + Docker Compose | [Spring Boot Compose](./templates/spring-boot-jar/deploy/compose/quickstart/compose.yaml) / [Vue 3 Compose](./templates/vue3-pnpm/deploy/compose/quickstart/compose.yaml)<br>`bash scripts/export-template.sh --export spring-boot-jar/compose/quickstart/source --out ./out` |
+| **CI 已先编出 Jar / `dist/`，免工具链秒级封镜** | `production` / `hardened` + **产物构建**（`Dockerfile.artifact`） | [Spring Boot Docker](./templates/spring-boot-jar/deploy/docker/README.md) / [Vue 3 Docker](./templates/vue3-pnpm/deploy/docker/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/docker/hardened/artifact --out ./out` |
+| **传统 Linux 虚机（有 `root` 与 `systemd`，不上容器）** | `systemd` 托管（`production` / `hardened`） | [Spring Boot `systemd`](./templates/spring-boot-jar/deploy/systemd/README.md) / [Vue 3 `systemd`](./templates/vue3-pnpm/deploy/systemd/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/systemd/production --out ./out` |
+| **受限 Linux 主机（无 `root` 且无 `systemd`）** | `shell` 脚本托管（单根目录 `app.sh`） | [Spring Boot `shell`](./templates/spring-boot-jar/deploy/shell/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/shell/production --out ./out` |
+| **高安全合规 Kubernetes 线上部署** | `kubernetes` + `hardened`（只读 / 网络隔离） | [Spring Boot K8s](./templates/spring-boot-jar/deploy/kubernetes/README.md) / [Vue 3 K8s](./templates/vue3-pnpm/deploy/kubernetes/README.md)<br>`bash scripts/export-template.sh --export spring-boot-jar/kubernetes/hardened --out ./out` |
+| **国内服务器拉取镜像或构建受限** | 阿里云 ACR 国内镜像源 + 加速构建参数 | 见下方 [阿里云 ACR 国内镜像源](#2-阿里云-acr-国内镜像源国内加速拉取) 与 `APP_IMAGE` / `BASE_*_IMAGE` 覆盖 |
+| **自建或复用统一企业基础运行镜像底座** | `openjdk21-jre` / `nginx-unprivileged` | [`base-images/openjdk21-jre`](./base-images/openjdk21-jre/README.md) / [`base-images/nginx-unprivileged`](./base-images/nginx-unprivileged/README.md)<br>`bash scripts/export-template.sh --export openjdk21-jre --out ./out` |
+
+```bash
+# 查看全仓按场景选型列表或过滤检索所有组合
+bash scripts/export-template.sh --scenarios
+bash scripts/export-template.sh --list --target compose --tier hardened
+```
+
 ## 核心设计原则
 
 - **自包含可验证**：每个**技术栈**维护唯一一份极简可运行的**参考应用**（详见 [ADR-0001](./docs/adr/0001-self-contained-verifiable-templates.md)），保障全部部署配置均可真实构建、启动并通过健康检查验证，同时保持配置与应用源码解耦。
@@ -88,7 +109,8 @@ pnpm --dir templates/vue3-pnpm/app build
 
 | 脚本入口 | 核心覆盖范围 | 常用运行命令 |
 | :--- | :--- | :--- |
-| [`scripts/verify-repo.sh`](./scripts/verify-repo.sh) | LF 行尾、`.sh` 权限、Markdown 无本地绝对路径或 `file` 协议路径与断链检查、明文凭据与禁用词扫描 | `bash scripts/verify-repo.sh` |
+| [`scripts/verify-repo.sh`](./scripts/verify-repo.sh) | LF 行尾、`.sh` 权限、Markdown 无本地绝对路径或 `file` 协议路径与断链检查、明文凭据、禁用词及 `catalog.json` 覆盖完整性校验 | `bash scripts/verify-repo.sh` |
+| [`scripts/export-template.sh`](./scripts/export-template.sh) | 基于 `catalog.json` 按场景或维度检索清单，并原样保真导出不含参考应用源码的**最小模板包**（附定制迁移提示） | `bash scripts/export-template.sh --list` |
 | [`base-images/openjdk21-jre/build.sh`](./base-images/openjdk21-jre/build.sh) / [`base-images/nginx-unprivileged/build.sh`](./base-images/nginx-unprivileged/build.sh) | 独立构建并执行基础运行镜像基线断言（非 root、只读代码层、去 SUID/SGID、时区/字体、只读启动与 Trivy 扫描） | `bash base-images/openjdk21-jre/build.sh` |
 | [`scripts/verify-containers.sh`](./scripts/verify-containers.sh) | 先构建验收双栈基础运行镜像，再拉起两栈全部 6 个 Docker 容器与 6 个 Compose 编排，黑盒实测 HTTP 契约、脱敏、端口隔离与只读运行 | `bash scripts/verify-containers.sh --stack all` |
 | [`scripts/verify-host.sh`](./scripts/verify-host.sh) | 在隔离临时目录中演练两栈三级 `systemd` 托管与后端三级 `shell` 托管的启停、防双启、抓栈、发布、回滚、自动回滚与健康检查 | `bash scripts/verify-host.sh --stack all` |
@@ -188,8 +210,9 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 ```text
 .
-├── AGENTS.md                        # 仓库工程代理基础配置
+├── AGENTS.md                        # 模板消费端与仓库维护端双轨 AI Agent 规范入口
 ├── CONTEXT.md                       # 领域词汇表与禁用术语约束
+├── catalog.json                     # 全仓人机可读结构化清单（最小模板包与场景索引）
 ├── LICENSE                          # MIT 开源协议
 ├── README.md                        # 仓库中文总览与导航入口
 ├── .editorconfig                    # 跨操作系统编辑器缩进与 UTF-8 基线
@@ -205,12 +228,13 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 │   ├── openjdk21-jre/               # Spring Boot 3 加固 JRE 基础运行镜像与自验收脚本
 │   └── nginx-unprivileged/          # Vue 3 非特权 Nginx 基础运行镜像与自验收脚本
 ├── docs/
-│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0010）
+│   ├── adr/                         # 架构决策记录（ADR-0001 至 ADR-0011）
 │   └── agents/                      # 领域建模与 Issue 分诊协作规范
 ├── scripts/
 │   ├── lib/
 │   │   └── common.sh                # 公共日志、Python 探测与明文凭据扫描函数库
-│   ├── verify-repo.sh               # 仓库基线静态检查脚本
+│   ├── export-template.sh           # 基于 catalog.json 的模板检索与最小模板包保真导出脚本
+│   ├── verify-repo.sh               # 仓库基线与 catalog.json 完整性静态检查脚本
 │   ├── verify-containers.sh         # 基础运行镜像、Docker 与 Compose 契约黑盒验证脚本
 │   ├── verify-host.sh               # systemd 与 shell 宿主机全链路隔离演练脚本
 │   ├── verify-k8s.sh                # Kubernetes Kustomize 与安全审计脚本
@@ -233,6 +257,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
     - [ADR-0008：全三级统一基础运行镜像与双构建形态](./docs/adr/0008-unified-base-images-and-artifact-dockerfiles.md)
     - [ADR-0009：以 GHCR 为主源并接入阿里云 ACR 非阻断国内镜像源](./docs/adr/0009-aliyun-acr-non-blocking-domestic-mirror.md)
     - [ADR-0010：发版流水线单次预构建与产物装配](./docs/adr/0010-single-build-artifact-assembly-in-release.md)
+    - [ADR-0011：引入根目录 catalog.json 与保真导出脚本提升人机可发现性](./docs/adr/0011-catalog-and-bundle-discoverability.md)
   - 代理协作指南：[`AGENTS.md`](./AGENTS.md)、[`domain.md`](./docs/agents/domain.md)、[`issue-tracker.md`](./docs/agents/issue-tracker.md)、[`triage-labels.md`](./docs/agents/triage-labels.md)
   - 工程基线文件：[`.gitattributes`](./.gitattributes)、[`.editorconfig`](./.editorconfig)、[`.gitignore`](./.gitignore)
 

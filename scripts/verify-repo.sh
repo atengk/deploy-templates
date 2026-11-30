@@ -24,6 +24,7 @@ usage() {
   3. Markdown 文档无 file:///、本地盘符/家目录绝对路径且站内相对链接真实存在
   4. 全仓文本文件无明显明文凭据或私钥
   5. 全仓文本文件不含 CONTEXT.md 定义的 _Avoid_ 禁用词
+  6. 根目录 catalog.json 合法、声明文件全部存在且完整覆盖全部基础运行镜像与模板部署等级
 EOF
 }
 
@@ -370,7 +371,9 @@ check_avoid_terms() {
   avoid_regex+="多头""源|"
   avoid_regex+="双""主库|"
   avoid_regex+="备用""私服|"
-  avoid_regex+="分叉""镜像"
+  avoid_regex+="分叉""镜像|"
+  avoid_regex+="散装""模板|"
+  avoid_regex+="半成品""拷贝"
   avoid_regex+=")"
 
   hits="$(
@@ -388,6 +391,185 @@ check_avoid_terms() {
   if [[ "${bad}" -eq 0 ]]; then
     log_pass "领域术语禁用词扫描通过"
   fi
+}
+
+check_catalog_integrity() {
+  local catalog_path="${REPO_ROOT}/catalog.json"
+  local py_cmd=""
+  local out=""
+
+  if [[ ! -f "${catalog_path}" ]]; then
+    log_fail "缺少根目录结构化清单：catalog.json"
+    return 0
+  fi
+
+  if ! py_cmd="$(detect_python json)"; then
+    log_fail "缺少 Python json 支持，无法校验 catalog.json"
+    return 0
+  fi
+
+  if ! out="$(
+    REPO_ROOT="${REPO_ROOT}" CATALOG_PATH="${catalog_path}" "${py_cmd}" - <<'PYEOF' 2>&1
+import json
+import os
+import sys
+
+root = os.path.abspath(os.environ["REPO_ROOT"])
+catalog_path = os.environ["CATALOG_PATH"]
+errors = []
+
+try:
+    with open(catalog_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception as exc:
+    print(f"catalog.json JSON 解析失败: {exc}")
+    sys.exit(1)
+
+for key in ("schemaVersion", "baseImages", "stacks", "templates", "scenarios"):
+    if key not in data:
+        errors.append(f"catalog.json 缺少顶层字段: {key}")
+
+if errors:
+    print("\n".join(errors))
+    sys.exit(1)
+
+all_ids = set()
+
+# 1. 校验 baseImages 及覆盖 base-images/*
+base_ids = set()
+base_dirs_covered = set()
+for b in data["baseImages"]:
+    bid = b.get("id", "")
+    if not bid or bid in all_ids:
+        errors.append(f"baseImages ID 缺失或重复: {bid}")
+    all_ids.add(bid)
+    base_ids.add(bid)
+    base_dirs_covered.add(bid)
+    for field in ("readme", "entryFile"):
+        rel = b.get(field, "")
+        if not rel or not os.path.isfile(os.path.join(root, rel)):
+            errors.append(f"baseImages[{bid}].{field} 文件不存在: {rel}")
+    files = b.get("files", [])
+    if not files:
+        errors.append(f"baseImages[{bid}].files 为空")
+    for rel in files:
+        if not os.path.isfile(os.path.join(root, rel)):
+            errors.append(f"baseImages[{bid}] 声明文件不存在: {rel}")
+    bdir = os.path.join(root, "base-images", bid)
+    if os.path.isdir(bdir):
+        for fname in os.listdir(bdir):
+            fpath = os.path.join(bdir, fname)
+            if os.path.isfile(fpath):
+                rel = f"base-images/{bid}/{fname}"
+                if rel not in files:
+                    errors.append(f"baseImages[{bid}] 未收录目录内文件: {rel}")
+
+base_root = os.path.join(root, "base-images")
+if os.path.isdir(base_root):
+    for dname in sorted(os.listdir(base_root)):
+        if os.path.isfile(os.path.join(base_root, dname, "Dockerfile")) and dname not in base_dirs_covered:
+            errors.append(f"base-images/{dname} 未在 catalog.json baseImages 中注册")
+
+# 2. 校验 stacks 及覆盖 templates/*
+stack_ids = set()
+for s in data["stacks"]:
+    sid = s.get("id", "")
+    if not sid or sid in all_ids:
+        errors.append(f"stacks ID 缺失或重复: {sid}")
+    stack_ids.add(sid)
+    for field in ("appDir", "readme"):
+        rel = s.get(field, "")
+        if not rel or not os.path.exists(os.path.join(root, rel)):
+            errors.append(f"stacks[{sid}].{field} 路径不存在: {rel}")
+
+tpl_root = os.path.join(root, "templates")
+if os.path.isdir(tpl_root):
+    for sname in sorted(os.listdir(tpl_root)):
+        if os.path.isdir(os.path.join(tpl_root, sname)) and sname not in stack_ids:
+            errors.append(f"templates/{sname} 未在 catalog.json stacks 中注册")
+
+# 3. 校验 templates 条目及覆盖全部 <stack>/deploy/<target>/<tier>
+combo_modes = {}
+for t in data["templates"]:
+    tid = t.get("id", "")
+    if not tid or tid in all_ids:
+        errors.append(f"templates ID 缺失或重复: {tid}")
+    all_ids.add(tid)
+    stack = t.get("stack", "")
+    target = t.get("target", "")
+    tier = t.get("tier", "")
+    mode = t.get("buildMode", "")
+    if stack not in stack_ids:
+        errors.append(f"templates[{tid}] 引用了未注册的 stack: {stack}")
+    for field in ("readme", "entryFile"):
+        rel = t.get(field, "")
+        if not rel or not os.path.isfile(os.path.join(root, rel)):
+            errors.append(f"templates[{tid}].{field} 文件不存在: {rel}")
+    files = t.get("files", [])
+    if not files:
+        errors.append(f"templates[{tid}].files 为空")
+    for rel in files:
+        if not os.path.isfile(os.path.join(root, rel)):
+            errors.append(f"templates[{tid}] 声明文件不存在: {rel}")
+    combo_modes.setdefault((stack, target, tier), set()).add(mode)
+
+for sname in sorted(stack_ids):
+    deploy_dir = os.path.join(tpl_root, sname, "deploy")
+    if not os.path.isdir(deploy_dir):
+        continue
+    for target in sorted(os.listdir(deploy_dir)):
+        tdir = os.path.join(deploy_dir, target)
+        if not os.path.isdir(tdir):
+            continue
+        for tier in sorted(os.listdir(tdir)):
+            tier_dir = os.path.join(tdir, tier)
+            if not os.path.isdir(tier_dir):
+                continue
+            modes = combo_modes.get((sname, target, tier), set())
+            if target in ("docker", "compose"):
+                for req_mode in ("source", "artifact"):
+                    if req_mode not in modes:
+                        errors.append(f"templates/{sname}/deploy/{target}/{tier} 缺少 buildMode={req_mode} 条目")
+            elif not modes:
+                errors.append(f"templates/{sname}/deploy/{target}/{tier} 未在 catalog.json templates 中注册")
+
+            # 校验该 tier 目录下的部署文件已被对应条目覆盖
+            tier_files = []
+            for fn in os.listdir(tier_dir):
+                if os.path.isfile(os.path.join(tier_dir, fn)) and fn != "README.md":
+                    tier_files.append(f"templates/{sname}/deploy/{target}/{tier}/{fn}")
+            registered_files = set()
+            for t in data["templates"]:
+                if t.get("stack") == sname and t.get("target") == target and t.get("tier") == tier:
+                    registered_files.update(t.get("files", []))
+            for rel in tier_files:
+                if rel not in registered_files:
+                    errors.append(f"模板文件未收录至 catalog.json 对应条目: {rel}")
+
+# 4. 校验 scenarios 引用
+for sc in data["scenarios"]:
+    scid = sc.get("id", "")
+    recs = sc.get("recommendedIds", [])
+    if not recs:
+        errors.append(f"scenarios[{scid}].recommendedIds 为空")
+    for rid in recs:
+        if rid not in all_ids:
+            errors.append(f"scenarios[{scid}] 引用了不存在的 ID: {rid}")
+
+if errors:
+    print("\n".join(errors))
+    sys.exit(1)
+print(f"OK:{len(base_ids)}:{len(data['templates'])}:{len(data['scenarios'])}")
+PYEOF
+  )"; then
+    while IFS= read -r line; do
+      [[ -n "${line}" ]] && log_fail "catalog.json 校验违例：${line}"
+    done <<< "${out}"
+    return 0
+  fi
+
+  local summary_counts="${out#OK:}"
+  log_pass "catalog.json 结构、全路径存在性与覆盖完整性校验通过（${summary_counts//:/ \/ }：基础镜像/模板组合/场景）"
 }
 
 main() {
@@ -423,6 +605,7 @@ main() {
   check_markdown_paths_and_links "${MD_LIST_FILE}"
   check_secrets "${TEXT_LIST_FILE}"
   check_avoid_terms "${TEXT_LIST_FILE}"
+  check_catalog_integrity
 
   if [[ "${FAILURES}" -gt 0 ]]; then
     printf '[ERROR] 仓库基线检查失败（共 %d 项违例）\n' "${FAILURES}" >&2

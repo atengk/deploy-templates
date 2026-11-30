@@ -7,6 +7,8 @@
 
 > [!NOTE]
 > **首次使用、国内网络或离线/私有环境提示**：若本地与私有镜像库尚无基础运行镜像，请先在仓库根目录执行 `bash base-images/nginx-unprivileged/build.sh` 预构建本地 `ghcr.io/atengk/nginx-unprivileged:1.30-alpine`；国内网络也可直接通过 `--build-arg BASE_NGINX_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged:1.30-alpine` 切换阿里云 ACR 公开底座。
+>
+> **一键提取最小模板包**：如需将指定等级与构建形态的完整依赖（含 `.dockerignore`、`nginx.conf` 与 `docker-entrypoint.sh`）无遗漏导出至独立目录，请在仓库根目录执行 `bash scripts/export-template.sh --export vue3-pnpm/docker/<tier>/<source|artifact> --out <目标目录>`。
 
 ## 目录拓扑
 

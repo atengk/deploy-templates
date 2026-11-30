@@ -2,6 +2,9 @@
 
 本目录提供 **JDK 21 + Maven + Spring Boot 3** **技术栈**在 Docker Compose **部署载体**下的三级**独立等级副本**（`quickstart`、`production`、`hardened`）。各等级目录相互独立、互不继承，均严格遵循**单应用交付**边界（不捆绑数据库、缓存或消息队列等有状态中间件），并同时声明本地构建入口（复用同等级 [`../docker/`](../docker/README.md) 中的 `Dockerfile` 与技术栈根目录构建上下文）与 GHCR 容器镜像坐标。
 
+> [!TIP]
+> 因 `compose.yaml` 跨目录复用了同等级 `../docker/<tier>/` 构建定义，如需一次性带走完整**最小模板包**，请在仓库根目录执行 `bash scripts/export-template.sh --export spring-boot-jar/compose/<tier>/<source|artifact> --out <目标目录>`。
+
 ## 目录拓扑
 
 ```text

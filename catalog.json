@@ -1,0 +1,1092 @@
+{
+  "schemaVersion": "1.0",
+  "repository": "atengk/deploy-templates",
+  "description": "面向多技术栈与多部署载体的可验证参考部署模板库结构化索引（供人类检索、AI Agent 定位与 scripts/export-template.sh 零遗漏导出最小模板包）。",
+  "registries": {
+    "canonical": "ghcr.io/atengk",
+    "domesticMirror": "registry.cn-chengdu.aliyuncs.com/atengk"
+  },
+  "tiers": [
+    {
+      "id": "quickstart",
+      "name": "快速级",
+      "summary": "极简配置与最短上手路径，面向本地快速体验与功能验证"
+    },
+    {
+      "id": "production",
+      "name": "生产级",
+      "summary": "面向线上真实流量的最小安全与稳定性基线（端口隔离、健康探针、限额、优雅停机与回滚）"
+    },
+    {
+      "id": "hardened",
+      "name": "企业加固级",
+      "summary": "面向严格安全合规、只读根文件系统、禁用远程调试、Capabilities 全移除与网络隔离"
+    }
+  ],
+  "baseImages": [
+    {
+      "id": "openjdk21-jre",
+      "stack": "spring-boot-jar",
+      "summary": "基于 Debian Bookworm Slim + Temurin 21 JRE 的加固基础运行镜像（只读 /opt/jdk、10001:10001、tini、curl、中文区域与字体）",
+      "ghcrImage": "ghcr.io/atengk/openjdk21-jre:21-bookworm",
+      "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm",
+      "rollingTag": "21-bookworm",
+      "platforms": ["linux/amd64", "linux/arm64"],
+      "readme": "base-images/openjdk21-jre/README.md",
+      "entryFile": "base-images/openjdk21-jre/Dockerfile",
+      "files": [
+        "base-images/openjdk21-jre/.dockerignore",
+        "base-images/openjdk21-jre/Dockerfile",
+        "base-images/openjdk21-jre/README.md",
+        "base-images/openjdk21-jre/build.sh"
+      ],
+      "buildArgs": ["BASE_IMAGE", "JRE_IMAGE", "APT_MIRROR", "UID", "GID", "TZ", "IMAGE_VERSION"]
+    },
+    {
+      "id": "nginx-unprivileged",
+      "stack": "vue3-pnpm",
+      "summary": "基于 nginx/nginx-unprivileged:1.30-alpine 的非特权基础运行镜像（101:101、端口 8080、tzdata/Asia/Shanghai、预建 /tmp 目录）",
+      "ghcrImage": "ghcr.io/atengk/nginx-unprivileged:1.30-alpine",
+      "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/nginx-unprivileged:1.30-alpine",
+      "rollingTag": "1.30-alpine",
+      "platforms": ["linux/amd64", "linux/arm64"],
+      "readme": "base-images/nginx-unprivileged/README.md",
+      "entryFile": "base-images/nginx-unprivileged/Dockerfile",
+      "files": [
+        "base-images/nginx-unprivileged/.dockerignore",
+        "base-images/nginx-unprivileged/Dockerfile",
+        "base-images/nginx-unprivileged/README.md",
+        "base-images/nginx-unprivileged/build.sh"
+      ],
+      "buildArgs": ["BASE_IMAGE", "APK_MIRROR", "TZ", "IMAGE_VERSION"]
+    }
+  ],
+  "stacks": [
+    {
+      "id": "spring-boot-jar",
+      "name": "Spring Boot 3（可执行 Jar）",
+      "summary": "JDK 21 + Maven + Spring Boot 3.5.16 后端应用，支持 8080/8081 端口隔离、4 层 JVM 参数与优雅停机",
+      "appDir": "templates/spring-boot-jar/app",
+      "readme": "templates/spring-boot-jar/README.md",
+      "baseImage": "openjdk21-jre",
+      "targets": ["docker", "compose", "systemd", "shell", "kubernetes"]
+    },
+    {
+      "id": "vue3-pnpm",
+      "name": "Vue 3 + pnpm + Vite",
+      "summary": "Node.js 22 + pnpm + Vite 6 纯静态 SPA 前端应用，遵循一次构建、运行时通过 /config.js 注入配置契约",
+      "appDir": "templates/vue3-pnpm/app",
+      "readme": "templates/vue3-pnpm/README.md",
+      "baseImage": "nginx-unprivileged",
+      "targets": ["docker", "compose", "systemd", "kubernetes"]
+    }
+  ],
+  "templates": [
+    {
+      "id": "spring-boot-jar/docker/quickstart/source",
+      "stack": "spring-boot-jar",
+      "target": "docker",
+      "tier": "quickstart",
+      "buildMode": "source",
+      "title": "Spring Boot 3 Docker 快速级（源码构建）",
+      "summary": "容器内 Maven 编译并继承 openjdk21-jre 底座，单端口 8080 快速体验",
+      "whenToUse": ["本地初次体验 Docker 部署", "无宿主机 Maven 工具链时一键构建"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:quickstart", "baseImageArg": "BASE_JRE_IMAGE"},
+      "readme": "templates/spring-boot-jar/deploy/docker/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile",
+      "files": [
+        "templates/spring-boot-jar/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/quickstart/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/quickstart/.env.example",
+        "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile"
+      ],
+      "migrationNotes": [
+        "迁移至自有项目根目录时，将 Dockerfile 中 app/pom.xml 与 app/src 调整为 pom.xml 与 src",
+        "国内构建可通过 --build-arg BASE_IMAGE_REGISTRY=docker.m.daocloud.io、MAVEN_MIRROR_URL 与 BASE_JRE_IMAGE 切换国内源"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/docker/quickstart/artifact",
+      "stack": "spring-boot-jar",
+      "target": "docker",
+      "tier": "quickstart",
+      "buildMode": "artifact",
+      "title": "Spring Boot 3 Docker 快速级（产物构建）",
+      "summary": "直接接收外部预构建 Jar，毫秒级装配至 openjdk21-jre 底座",
+      "whenToUse": ["CI 已先编译出 app.jar 仅需快速打镜像", "内网或无 Maven 容器构建环境"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "jarPath": "app/target/app.jar", "ghcrImage": "ghcr.io/atengk/spring-boot-jar:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:quickstart", "baseImageArg": "BASE_JRE_IMAGE"},
+      "readme": "templates/spring-boot-jar/deploy/docker/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile.artifact",
+      "files": [
+        "templates/spring-boot-jar/deploy/docker/quickstart/.env.example",
+        "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile.artifact",
+        "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile.artifact.dockerignore"
+      ],
+      "migrationNotes": [
+        "构建时通过 --build-arg JAR_PATH=target/your-app.jar 指定外部可执行 Jar 路径",
+        "国内可覆盖 BASE_JRE_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/openjdk21-jre:21-bookworm"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/docker/production/source",
+      "stack": "spring-boot-jar",
+      "target": "docker",
+      "tier": "production",
+      "buildMode": "source",
+      "title": "Spring Boot 3 Docker 生产级（源码构建）",
+      "summary": "BuildKit Maven 缓存 + jarmode=tools 分层解包 + 4 层参数入口脚本 + 8081 管理端口隔离",
+      "whenToUse": ["需要线上流量标准安全与稳定性基线的 Docker 源码构建"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production", "baseImageArg": "BASE_JRE_IMAGE"},
+      "readme": "templates/spring-boot-jar/deploy/docker/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/docker/production/Dockerfile",
+      "files": [
+        "templates/spring-boot-jar/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/production/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/production/.env.example",
+        "templates/spring-boot-jar/deploy/docker/production/Dockerfile",
+        "templates/spring-boot-jar/deploy/docker/production/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "迁移至自有项目根目录时，同步调整 Dockerfile 中的 app/ 与 deploy/docker/production/entrypoint.sh 路径前缀",
+        "确保业务应用 application.yml 开启 server.shutdown=graceful 与 health probes，且未写死 management.server.port"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/docker/production/artifact",
+      "stack": "spring-boot-jar",
+      "target": "docker",
+      "tier": "production",
+      "buildMode": "artifact",
+      "title": "Spring Boot 3 Docker 生产级（产物构建）",
+      "summary": "单底座双阶段零 Maven 依赖完成 jarmode=tools 分层解包并装配 entrypoint.sh",
+      "whenToUse": ["企业 CI 先单测打包 Jar 再零外部网络依赖快速装配生产镜像"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "jarPath": "app/target/app.jar", "ghcrImage": "ghcr.io/atengk/spring-boot-jar:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production", "baseImageArg": "BASE_JRE_IMAGE"},
+      "readme": "templates/spring-boot-jar/deploy/docker/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/docker/production/Dockerfile.artifact",
+      "files": [
+        "templates/spring-boot-jar/deploy/docker/production/.env.example",
+        "templates/spring-boot-jar/deploy/docker/production/Dockerfile.artifact",
+        "templates/spring-boot-jar/deploy/docker/production/Dockerfile.artifact.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/production/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "Spring Boot 3.3+ 使用 jarmode=tools；若为 3.0-3.2 请调整为 jarmode=layertools",
+        "迁移至独立仓库时将 Dockerfile.artifact 中 deploy/docker/production/entrypoint.sh 调整为本地相对路径"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/docker/hardened/source",
+      "stack": "spring-boot-jar",
+      "target": "docker",
+      "tier": "hardened",
+      "buildMode": "source",
+      "title": "Spring Boot 3 Docker 企业加固级（源码构建）",
+      "summary": "全只读应用层（0555/0444）、彻底禁用 JDWP、参数脱敏与 --read-only 原生兼容",
+      "whenToUse": ["严格安全合规审计、容器只读根文件系统与零调试攻击面场景"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:hardened", "baseImageArg": "BASE_JRE_IMAGE"},
+      "readme": "templates/spring-boot-jar/deploy/docker/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile",
+      "files": [
+        "templates/spring-boot-jar/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/hardened/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/hardened/.env.example",
+        "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile",
+        "templates/spring-boot-jar/deploy/docker/hardened/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "运行时使用 --read-only 需挂载可写 /tmp 与 /opt/app/tmp（uid=10001,gid=10001），日志与数据卷挂载至 /opt/app/{logs,data}",
+        "上线前请将 BASE_JRE_IMAGE 锁定为不可变版本标签或 Digest"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/docker/hardened/artifact",
+      "stack": "spring-boot-jar",
+      "target": "docker",
+      "tier": "hardened",
+      "buildMode": "artifact",
+      "title": "Spring Boot 3 Docker 企业加固级（产物构建）",
+      "summary": "在 JRE 底座内分层解包并收敛 0555/0444 只读权限，禁用远程调试与全量权限裁剪兼容",
+      "whenToUse": ["高合规生产 CI/CD 流水线前置出 Jar 后零 Maven 依赖安全装配镜像"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "jarPath": "app/target/app.jar", "ghcrImage": "ghcr.io/atengk/spring-boot-jar:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:hardened", "baseImageArg": "BASE_JRE_IMAGE"},
+      "readme": "templates/spring-boot-jar/deploy/docker/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact",
+      "files": [
+        "templates/spring-boot-jar/deploy/docker/hardened/.env.example",
+        "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact",
+        "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/hardened/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "确保同目录 Dockerfile.artifact.dockerignore 一并带走，避免误将源码与无关载体打入构建上下文",
+        "启动容器需搭配 --read-only --cap-drop=ALL 与 /opt/app/tmp tmpfs 挂载"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/compose/quickstart/source",
+      "stack": "spring-boot-jar",
+      "target": "compose",
+      "tier": "quickstart",
+      "buildMode": "source",
+      "title": "Spring Boot 3 Compose 快速级（源码构建/直接拉取）",
+      "summary": "单端口 8080 一键 docker compose up 启动，支持 APP_IMAGE 切换阿里云 ACR 镜像",
+      "whenToUse": ["单机 Docker Compose 快速拉起 Spring Boot 应用体验"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:quickstart", "overrideVars": ["APP_IMAGE", "DOCKERFILE", "BASE_JRE_IMAGE", "APP_PORT"]},
+      "readme": "templates/spring-boot-jar/deploy/compose/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/compose/quickstart/compose.yaml",
+      "files": [
+        "templates/spring-boot-jar/.dockerignore",
+        "templates/spring-boot-jar/deploy/compose/quickstart/.env.example",
+        "templates/spring-boot-jar/deploy/compose/quickstart/compose.yaml",
+        "templates/spring-boot-jar/deploy/docker/quickstart/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile"
+      ],
+      "migrationNotes": [
+        "compose.yaml 复用同级 docker/quickstart/Dockerfile，迁移至独立项目需同步调整 build.context 与 build.dockerfile",
+        "国内直接拉取可设 APP_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:quickstart"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/compose/quickstart/artifact",
+      "stack": "spring-boot-jar",
+      "target": "compose",
+      "tier": "quickstart",
+      "buildMode": "artifact",
+      "title": "Spring Boot 3 Compose 快速级（产物构建）",
+      "summary": "搭配 DOCKERFILE=Dockerfile.artifact 使用预构建 Jar 秒级 Compose 启动",
+      "whenToUse": ["已在本地打包 Jar，希望用 Compose 快速拉起验证"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "jarPath": "app/target/app.jar", "ghcrImage": "ghcr.io/atengk/spring-boot-jar:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:quickstart"},
+      "readme": "templates/spring-boot-jar/deploy/compose/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/compose/quickstart/compose.yaml",
+      "files": [
+        "templates/spring-boot-jar/deploy/compose/quickstart/.env.example",
+        "templates/spring-boot-jar/deploy/compose/quickstart/compose.yaml",
+        "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile.artifact",
+        "templates/spring-boot-jar/deploy/docker/quickstart/Dockerfile.artifact.dockerignore"
+      ],
+      "migrationNotes": [
+        "启动时传入 DOCKERFILE=Dockerfile.artifact 与 JAR_PATH=... 即可切换产物装配"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/compose/production/source",
+      "stack": "spring-boot-jar",
+      "target": "compose",
+      "tier": "production",
+      "buildMode": "source",
+      "title": "Spring Boot 3 Compose 生产级（源码构建/直接拉取）",
+      "summary": "8081 管理端口内网隔离、30s 优雅停机、资源限额、日志滚动与 readiness 探针",
+      "whenToUse": ["单机生产级 Docker Compose 交付基线"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production"},
+      "readme": "templates/spring-boot-jar/deploy/compose/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/compose/production/compose.yaml",
+      "files": [
+        "templates/spring-boot-jar/.dockerignore",
+        "templates/spring-boot-jar/deploy/compose/production/.env.example",
+        "templates/spring-boot-jar/deploy/compose/production/compose.yaml",
+        "templates/spring-boot-jar/deploy/docker/production/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/production/Dockerfile",
+        "templates/spring-boot-jar/deploy/docker/production/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "外部数据库、缓存等通过 .env 注入，切勿把含真实凭据的 .env 提交版本库",
+        "不可将管理端口 8081 映射到公网宿主机端口"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/compose/production/artifact",
+      "stack": "spring-boot-jar",
+      "target": "compose",
+      "tier": "production",
+      "buildMode": "artifact",
+      "title": "Spring Boot 3 Compose 生产级（产物构建）",
+      "summary": "单机生产 Compose 编排 + Dockerfile.artifact 零 Maven 快速分层装配",
+      "whenToUse": ["外部构建 Jar 后通过 Compose 部署至单机生产节点"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "jarPath": "app/target/app.jar", "ghcrImage": "ghcr.io/atengk/spring-boot-jar:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production"},
+      "readme": "templates/spring-boot-jar/deploy/compose/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/compose/production/compose.yaml",
+      "files": [
+        "templates/spring-boot-jar/deploy/compose/production/.env.example",
+        "templates/spring-boot-jar/deploy/compose/production/compose.yaml",
+        "templates/spring-boot-jar/deploy/docker/production/Dockerfile.artifact",
+        "templates/spring-boot-jar/deploy/docker/production/Dockerfile.artifact.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/production/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "使用 DOCKERFILE=Dockerfile.artifact docker compose up -d --build 启动"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/compose/hardened/source",
+      "stack": "spring-boot-jar",
+      "target": "compose",
+      "tier": "hardened",
+      "buildMode": "source",
+      "title": "Spring Boot 3 Compose 企业加固级（源码构建/直接拉取）",
+      "summary": "read_only + tmpfs + cap_drop: ALL + 具名日志数据卷 + 禁用 JDWP",
+      "whenToUse": ["单机合规强安全约束 Docker Compose 部署"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:hardened"},
+      "readme": "templates/spring-boot-jar/deploy/compose/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/compose/hardened/compose.yaml",
+      "files": [
+        "templates/spring-boot-jar/.dockerignore",
+        "templates/spring-boot-jar/deploy/compose/hardened/.env.example",
+        "templates/spring-boot-jar/deploy/compose/hardened/compose.yaml",
+        "templates/spring-boot-jar/deploy/docker/hardened/.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile",
+        "templates/spring-boot-jar/deploy/docker/hardened/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "上线前请将 APP_IMAGE 锁定为不可变版本标签或 Digest（如 :0.2.0-hardened）",
+        "若由具名卷改用宿主机绑定挂载，需先执行 chown -R 10001:10001 ./logs ./data"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/compose/hardened/artifact",
+      "stack": "spring-boot-jar",
+      "target": "compose",
+      "tier": "hardened",
+      "buildMode": "artifact",
+      "title": "Spring Boot 3 Compose 企业加固级（产物构建）",
+      "summary": "企业加固级 Compose 编排配合 Dockerfile.artifact 零 Maven 安全装配",
+      "whenToUse": ["外部编译 Jar 后直接装配只读安全加固 Compose 实例"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "jarPath": "app/target/app.jar", "ghcrImage": "ghcr.io/atengk/spring-boot-jar:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:hardened"},
+      "readme": "templates/spring-boot-jar/deploy/compose/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/compose/hardened/compose.yaml",
+      "files": [
+        "templates/spring-boot-jar/deploy/compose/hardened/.env.example",
+        "templates/spring-boot-jar/deploy/compose/hardened/compose.yaml",
+        "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact",
+        "templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact.dockerignore",
+        "templates/spring-boot-jar/deploy/docker/hardened/entrypoint.sh"
+      ],
+      "migrationNotes": [
+        "使用 DOCKERFILE=Dockerfile.artifact 启动；上线前锁定不可变镜像标签"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/systemd/quickstart",
+      "stack": "spring-boot-jar",
+      "target": "systemd",
+      "tier": "quickstart",
+      "buildMode": "none",
+      "title": "Spring Boot 3 systemd 托管快速级",
+      "summary": "原生 spring-boot-jar.service + 软链原子发布、健康检查与回滚脚本",
+      "whenToUse": ["有 root/sudo 与 systemd 的 Linux 虚机/物理机快速托管 Jar"],
+      "constraints": {"requiresRoot": true, "requiresSystemd": true, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 8080, "installRoot": "/opt/spring-boot-jar"},
+      "readme": "templates/spring-boot-jar/deploy/systemd/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/systemd/quickstart/spring-boot-jar.service",
+      "files": [
+        "templates/spring-boot-jar/deploy/systemd/quickstart/app.env.example",
+        "templates/spring-boot-jar/deploy/systemd/quickstart/deploy.sh",
+        "templates/spring-boot-jar/deploy/systemd/quickstart/healthcheck.sh",
+        "templates/spring-boot-jar/deploy/systemd/quickstart/rollback.sh",
+        "templates/spring-boot-jar/deploy/systemd/quickstart/spring-boot-jar.service"
+      ],
+      "migrationNotes": [
+        "按自有应用名称同步调整 service 单元中的 User、WorkingDirectory 与 /etc/spring-boot-jar/app.env 路径"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/systemd/production",
+      "stack": "spring-boot-jar",
+      "target": "systemd",
+      "tier": "production",
+      "buildMode": "none",
+      "title": "Spring Boot 3 systemd 托管生产级",
+      "summary": "专用系统低权用户、MemoryMax 限额、8081 端口隔离、前置 Nginx 反代与平滑发布回滚",
+      "whenToUse": ["具备 root/systemd 的传统 Linux 宿主机生产交付"],
+      "constraints": {"requiresRoot": true, "requiresSystemd": true, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "installRoot": "/opt/spring-boot-jar"},
+      "readme": "templates/spring-boot-jar/deploy/systemd/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/systemd/production/spring-boot-jar.service",
+      "files": [
+        "templates/spring-boot-jar/deploy/systemd/production/app.env.example",
+        "templates/spring-boot-jar/deploy/systemd/production/deploy.sh",
+        "templates/spring-boot-jar/deploy/systemd/production/healthcheck.sh",
+        "templates/spring-boot-jar/deploy/systemd/production/nginx.conf",
+        "templates/spring-boot-jar/deploy/systemd/production/rollback.sh",
+        "templates/spring-boot-jar/deploy/systemd/production/spring-boot-jar.service"
+      ],
+      "migrationNotes": [
+        "生产部署前需创建专用系统用户并初始化 /etc/spring-boot-jar/app.env（权限 0640）",
+        "nginx.conf 需配置到系统 Nginx sites/conf.d 并执行 nginx -t"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/systemd/hardened",
+      "stack": "spring-boot-jar",
+      "target": "systemd",
+      "tier": "hardened",
+      "buildMode": "none",
+      "title": "Spring Boot 3 systemd 托管企业加固级",
+      "summary": "ProtectSystem=strict 沙箱、127.0.0.1 绑定、禁用 JDWP、探针失败自动回滚与审计日志",
+      "whenToUse": ["需宿主机原生级系统调用与文件系统沙箱加固的 Linux 生产环境"],
+      "constraints": {"requiresRoot": true, "requiresSystemd": true, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "installRoot": "/opt/spring-boot-jar"},
+      "readme": "templates/spring-boot-jar/deploy/systemd/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/systemd/hardened/spring-boot-jar.service",
+      "files": [
+        "templates/spring-boot-jar/deploy/systemd/hardened/app.env.example",
+        "templates/spring-boot-jar/deploy/systemd/hardened/deploy.sh",
+        "templates/spring-boot-jar/deploy/systemd/hardened/healthcheck.sh",
+        "templates/spring-boot-jar/deploy/systemd/hardened/nginx.conf",
+        "templates/spring-boot-jar/deploy/systemd/hardened/rollback.sh",
+        "templates/spring-boot-jar/deploy/systemd/hardened/spring-boot-jar.service"
+      ],
+      "migrationNotes": [
+        "检查 ProtectSystem=strict 下 ReadWritePaths 是否覆盖自有应用全部可写日志/数据目录",
+        "127.0.0.1 仅允许本机前置 Nginx 反代访问，确保公网无法直连 8080/8081"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/shell/quickstart",
+      "stack": "spring-boot-jar",
+      "target": "shell",
+      "tier": "quickstart",
+      "buildMode": "none",
+      "title": "Spring Boot 3 Shell 脚本托管快速级",
+      "summary": "免 root、无 systemd 单根目录 app.sh（start/stop/restart/status/dump）极简守护",
+      "whenToUse": ["无 root 权限或无 systemd 容器/精简 Linux 主机快速运行 Jar"],
+      "constraints": {"requiresRoot": false, "requiresSystemd": false, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 8080, "appHome": "${HOME}/apps/spring-boot-jar"},
+      "readme": "templates/spring-boot-jar/deploy/shell/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/shell/quickstart/app.sh",
+      "files": [
+        "templates/spring-boot-jar/deploy/shell/quickstart/app.env.example",
+        "templates/spring-boot-jar/deploy/shell/quickstart/app.sh",
+        "templates/spring-boot-jar/deploy/shell/quickstart/healthcheck.sh"
+      ],
+      "migrationNotes": [
+        "按需调整 app.sh 顶部应用目录与 APP_PORT 变量，严禁以 root 用户直接运行"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/shell/production",
+      "stack": "spring-boot-jar",
+      "target": "shell",
+      "tier": "production",
+      "buildMode": "none",
+      "title": "Spring Boot 3 Shell 脚本托管生产级",
+      "summary": "免 root 单根目录、PID/锁防双启、4 层 JVM 参数、dump 抓栈与原子发布回滚",
+      "whenToUse": ["普通业务账号受限 Linux 主机（如信创/定制虚机无 systemd）的生产部署"],
+      "constraints": {"requiresRoot": false, "requiresSystemd": false, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "appHome": "${HOME}/apps/spring-boot-jar"},
+      "readme": "templates/spring-boot-jar/deploy/shell/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/shell/production/app.sh",
+      "files": [
+        "templates/spring-boot-jar/deploy/shell/production/app.env.example",
+        "templates/spring-boot-jar/deploy/shell/production/app.sh",
+        "templates/spring-boot-jar/deploy/shell/production/deploy.sh",
+        "templates/spring-boot-jar/deploy/shell/production/healthcheck.sh",
+        "templates/spring-boot-jar/deploy/shell/production/nginx.conf",
+        "templates/spring-boot-jar/deploy/shell/production/rollback.sh"
+      ],
+      "migrationNotes": [
+        "首次部署将 releases/、current、config/、logs/ 收口在普通用户 APP_HOME 单根目录下",
+        "nginx.conf 为非 root 场景下的前置反代参考配置"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/shell/hardened",
+      "stack": "spring-boot-jar",
+      "target": "shell",
+      "tier": "hardened",
+      "buildMode": "none",
+      "title": "Spring Boot 3 Shell 脚本托管企业加固级",
+      "summary": "严禁 root 运行、只读 0440 凭据权限、禁用 JDWP、失败自动回滚与审计日志",
+      "whenToUse": ["无 root / 无 systemd 宿主机的高安全合规交付"],
+      "constraints": {"requiresRoot": false, "requiresSystemd": false, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "appHome": "${HOME}/apps/spring-boot-jar"},
+      "readme": "templates/spring-boot-jar/deploy/shell/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/shell/hardened/app.sh",
+      "files": [
+        "templates/spring-boot-jar/deploy/shell/hardened/app.env.example",
+        "templates/spring-boot-jar/deploy/shell/hardened/app.sh",
+        "templates/spring-boot-jar/deploy/shell/hardened/deploy.sh",
+        "templates/spring-boot-jar/deploy/shell/hardened/healthcheck.sh",
+        "templates/spring-boot-jar/deploy/shell/hardened/nginx.conf",
+        "templates/spring-boot-jar/deploy/shell/hardened/rollback.sh"
+      ],
+      "migrationNotes": [
+        "配置文件 app.env 权限必须收敛为 0440 或 0400，且严禁在脚本中开启 JDWP"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/kubernetes/quickstart",
+      "stack": "spring-boot-jar",
+      "target": "kubernetes",
+      "tier": "quickstart",
+      "buildMode": "none",
+      "title": "Spring Boot 3 Kubernetes 快速级",
+      "summary": "原生 Deployment / Service / Ingress 清单 + Kustomize 一行镜像覆盖入口",
+      "whenToUse": ["测试或沙箱 Kubernetes 集群快速验证部署"],
+      "constraints": {"requiresKubernetes": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:quickstart"},
+      "readme": "templates/spring-boot-jar/deploy/kubernetes/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/kubernetes/quickstart/kustomization.yaml",
+      "files": [
+        "templates/spring-boot-jar/deploy/kubernetes/quickstart/deployment.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/quickstart/ingress.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/quickstart/kustomization.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/quickstart/service.yaml"
+      ],
+      "migrationNotes": [
+        "修改 ingress.yaml 占位域名，并在 kustomization.yaml images 块切换国内 ACR 或企业私有镜像仓库"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/kubernetes/production",
+      "stack": "spring-boot-jar",
+      "target": "kubernetes",
+      "tier": "production",
+      "buildMode": "none",
+      "title": "Spring Boot 3 Kubernetes 生产级",
+      "summary": "非 root 10001、8081 管理端口三探针、preStop 摘流、ConfigMap、HPA 与 PDB",
+      "whenToUse": ["标准生产 Kubernetes 集群交付基线"],
+      "constraints": {"requiresKubernetes": true, "readOnlyRootFilesystem": false, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:production"},
+      "readme": "templates/spring-boot-jar/deploy/kubernetes/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/kubernetes/production/kustomization.yaml",
+      "files": [
+        "templates/spring-boot-jar/deploy/kubernetes/production/configmap.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/production/deployment.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/production/hpa.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/production/ingress.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/production/kustomization.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/production/pdb.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/production/service.yaml"
+      ],
+      "migrationNotes": [
+        "上线前在 kustomization.yaml 中锁定具体版本标签或 digest，并按需在 ingress.yaml 开启 TLS",
+        "确认集群已安装 metrics-server 以启用 HPA"
+      ]
+    },
+    {
+      "id": "spring-boot-jar/kubernetes/hardened",
+      "stack": "spring-boot-jar",
+      "target": "kubernetes",
+      "tier": "hardened",
+      "buildMode": "none",
+      "title": "Spring Boot 3 Kubernetes 企业加固级",
+      "summary": "restricted 安全上下文、只读根文件系统、NetworkPolicy 隔离与可选 ServiceMonitor",
+      "whenToUse": ["受控金融/政企 Kubernetes 集群与 Pod Security restricted 基线"],
+      "constraints": {"requiresKubernetes": true, "readOnlyRootFilesystem": true, "nonRootUid": "10001:10001"},
+      "defaults": {"appPort": 8080, "managementPort": 8081, "ghcrImage": "ghcr.io/atengk/spring-boot-jar:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/spring-boot-jar:hardened"},
+      "readme": "templates/spring-boot-jar/deploy/kubernetes/README.md",
+      "entryFile": "templates/spring-boot-jar/deploy/kubernetes/hardened/kustomization.yaml",
+      "files": [
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/configmap.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/deployment.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/hpa.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/ingress.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/kustomization.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/networkpolicy.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/pdb.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/service.yaml",
+        "templates/spring-boot-jar/deploy/kubernetes/hardened/servicemonitor.yaml"
+      ],
+      "migrationNotes": [
+        "上线前必须在 kustomization.yaml 锁定不可变标签或 digest",
+        "核对 networkpolicy.yaml 中 Ingress 与监控 namespaceSelector 是否匹配实际集群命名空间；需要 Prometheus Operator 时再按 README 启用 servicemonitor.yaml"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/docker/quickstart/source",
+      "stack": "vue3-pnpm",
+      "target": "docker",
+      "tier": "quickstart",
+      "buildMode": "source",
+      "title": "Vue 3 Docker 快速级（源码构建）",
+      "summary": "容器内 pnpm build 并继承 nginx-unprivileged 非特权 8080 底座",
+      "whenToUse": ["本地零 Node 环境快速构建静态 SPA 容器体验"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:quickstart", "baseImageArg": "BASE_NGINX_IMAGE"},
+      "readme": "templates/vue3-pnpm/deploy/docker/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile",
+      "files": [
+        "templates/vue3-pnpm/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/quickstart/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/quickstart/.env.example",
+        "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile",
+        "templates/vue3-pnpm/deploy/docker/quickstart/nginx.conf"
+      ],
+      "migrationNotes": [
+        "迁移至自有前端项目根目录时，移除 Dockerfile 中 app/ 与 deploy/docker/quickstart/ 前缀",
+        "国内构建可通过 PNPM_REGISTRY=https://registry.npmmirror.com 与 BASE_NGINX_IMAGE 切换国内源"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/docker/quickstart/artifact",
+      "stack": "vue3-pnpm",
+      "target": "docker",
+      "tier": "quickstart",
+      "buildMode": "artifact",
+      "title": "Vue 3 Docker 快速级（产物构建）",
+      "summary": "直接接收外部 dist/ 静态产物，屏蔽 node_modules 秒级装配至 nginx-unprivileged",
+      "whenToUse": ["前端已在外部完成 pnpm build 产出 dist/，只需极速封镜"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "distDir": "app/dist", "ghcrImage": "ghcr.io/atengk/vue3-pnpm:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:quickstart", "baseImageArg": "BASE_NGINX_IMAGE"},
+      "readme": "templates/vue3-pnpm/deploy/docker/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile.artifact",
+      "files": [
+        "templates/vue3-pnpm/deploy/docker/quickstart/.env.example",
+        "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile.artifact",
+        "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile.artifact.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/quickstart/nginx.conf"
+      ],
+      "migrationNotes": [
+        "通过 --build-arg DIST_DIR=dist 指定静态目录位置，保持 Dockerfile.artifact.dockerignore 在同目录排除 node_modules"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/docker/production/source",
+      "stack": "vue3-pnpm",
+      "target": "docker",
+      "tier": "production",
+      "buildMode": "source",
+      "title": "Vue 3 Docker 生产级（源码构建）",
+      "summary": "pnpm --frozen-lockfile、分级缓存、安全头与 /config.js 运行时注入",
+      "whenToUse": ["标准线上 SPA 前端应用的容器源码构建"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production", "baseImageArg": "BASE_NGINX_IMAGE"},
+      "readme": "templates/vue3-pnpm/deploy/docker/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/docker/production/Dockerfile",
+      "files": [
+        "templates/vue3-pnpm/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/production/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/production/.env.example",
+        "templates/vue3-pnpm/deploy/docker/production/Dockerfile",
+        "templates/vue3-pnpm/deploy/docker/production/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/production/nginx.conf"
+      ],
+      "migrationNotes": [
+        "确保前端 index.html 先于入口脚本加载 /config.js，新增 APP_* 环境变量需同步放行 docker-entrypoint.sh"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/docker/production/artifact",
+      "stack": "vue3-pnpm",
+      "target": "docker",
+      "tier": "production",
+      "buildMode": "artifact",
+      "title": "Vue 3 Docker 生产级（产物构建）",
+      "summary": "接收外部 dist/ 静态目录与入口脚本，零 Node 依赖装配生产级静态容器",
+      "whenToUse": ["CI 前置编出 dist/ 后免 Node 环境直接装配生产镜像（支持运行时注入）"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "distDir": "app/dist", "ghcrImage": "ghcr.io/atengk/vue3-pnpm:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production", "baseImageArg": "BASE_NGINX_IMAGE"},
+      "readme": "templates/vue3-pnpm/deploy/docker/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/docker/production/Dockerfile.artifact",
+      "files": [
+        "templates/vue3-pnpm/deploy/docker/production/.env.example",
+        "templates/vue3-pnpm/deploy/docker/production/Dockerfile.artifact",
+        "templates/vue3-pnpm/deploy/docker/production/Dockerfile.artifact.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/production/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/production/nginx.conf"
+      ],
+      "migrationNotes": [
+        "构建前需已具备 dist/；确认构建上下文通过 Dockerfile.artifact.dockerignore 隔离源码与依赖目录"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/docker/hardened/source",
+      "stack": "vue3-pnpm",
+      "target": "docker",
+      "tier": "hardened",
+      "buildMode": "source",
+      "title": "Vue 3 Docker 企业加固级（源码构建）",
+      "summary": "静态资源只读（0755/0644）、严格 CSP、405 方法限制与 --read-only /tmp 隔离",
+      "whenToUse": ["严格安全基线与只读容器要求的 SPA 前端容器源码构建"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:hardened", "baseImageArg": "BASE_NGINX_IMAGE"},
+      "readme": "templates/vue3-pnpm/deploy/docker/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile",
+      "files": [
+        "templates/vue3-pnpm/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/hardened/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/hardened/.env.example",
+        "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile",
+        "templates/vue3-pnpm/deploy/docker/hardened/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/hardened/nginx.conf"
+      ],
+      "migrationNotes": [
+        "若浏览器直连独立后端域名，需在 hardened/nginx.conf CSP connect-src 中显式放行目标 API 域名",
+        "运行时使用 --read-only --cap-drop=ALL 需挂载可写 /tmp"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/docker/hardened/artifact",
+      "stack": "vue3-pnpm",
+      "target": "docker",
+      "tier": "hardened",
+      "buildMode": "artifact",
+      "title": "Vue 3 Docker 企业加固级（产物构建）",
+      "summary": "接收外部 dist/ 并收敛静态产物只读权限，全量临时文件收口 /tmp 兼容只读运行",
+      "whenToUse": ["CI 前置编出 dist/ 后快速装配企业加固级前端容器"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "distDir": "app/dist", "ghcrImage": "ghcr.io/atengk/vue3-pnpm:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:hardened", "baseImageArg": "BASE_NGINX_IMAGE"},
+      "readme": "templates/vue3-pnpm/deploy/docker/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile.artifact",
+      "files": [
+        "templates/vue3-pnpm/deploy/docker/hardened/.env.example",
+        "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile.artifact",
+        "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile.artifact.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/hardened/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/hardened/nginx.conf"
+      ],
+      "migrationNotes": [
+        "确认仅写入 /tmp 内存盘，不向 /usr/share/nginx/html 或 /etc/nginx 写入运行期文件"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/compose/quickstart/source",
+      "stack": "vue3-pnpm",
+      "target": "compose",
+      "tier": "quickstart",
+      "buildMode": "source",
+      "title": "Vue 3 Compose 快速级（源码构建/直接拉取）",
+      "summary": "单机非特权 8080 端口 Compose 编排，支持 APP_IMAGE 切换阿里云 ACR",
+      "whenToUse": ["单机快速验证前端容器启动与静态访问"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:quickstart"},
+      "readme": "templates/vue3-pnpm/deploy/compose/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/compose/quickstart/compose.yaml",
+      "files": [
+        "templates/vue3-pnpm/.dockerignore",
+        "templates/vue3-pnpm/deploy/compose/quickstart/.env.example",
+        "templates/vue3-pnpm/deploy/compose/quickstart/compose.yaml",
+        "templates/vue3-pnpm/deploy/docker/quickstart/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile",
+        "templates/vue3-pnpm/deploy/docker/quickstart/nginx.conf"
+      ],
+      "migrationNotes": [
+        "国内直接拉取可设置 APP_IMAGE=registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:quickstart"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/compose/quickstart/artifact",
+      "stack": "vue3-pnpm",
+      "target": "compose",
+      "tier": "quickstart",
+      "buildMode": "artifact",
+      "title": "Vue 3 Compose 快速级（产物构建）",
+      "summary": "配合 DOCKERFILE=Dockerfile.artifact 秒级装配本地 dist/ 并启动",
+      "whenToUse": ["本地已产出 dist/，通过 Compose 极速起站验证"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "distDir": "app/dist", "ghcrImage": "ghcr.io/atengk/vue3-pnpm:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:quickstart"},
+      "readme": "templates/vue3-pnpm/deploy/compose/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/compose/quickstart/compose.yaml",
+      "files": [
+        "templates/vue3-pnpm/deploy/compose/quickstart/.env.example",
+        "templates/vue3-pnpm/deploy/compose/quickstart/compose.yaml",
+        "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile.artifact",
+        "templates/vue3-pnpm/deploy/docker/quickstart/Dockerfile.artifact.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/quickstart/nginx.conf"
+      ],
+      "migrationNotes": [
+        "启动传入 DOCKERFILE=Dockerfile.artifact 与 DIST_DIR=..."
+      ]
+    },
+    {
+      "id": "vue3-pnpm/compose/production/source",
+      "stack": "vue3-pnpm",
+      "target": "compose",
+      "tier": "production",
+      "buildMode": "source",
+      "title": "Vue 3 Compose 生产级（源码构建/直接拉取）",
+      "summary": "支持不重建镜像通过环境变量动态刷新 /config.js、健康检查、资源限额与日志滚动",
+      "whenToUse": ["单机生产级前端 Compose 部署基线"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production"},
+      "readme": "templates/vue3-pnpm/deploy/compose/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/compose/production/compose.yaml",
+      "files": [
+        "templates/vue3-pnpm/.dockerignore",
+        "templates/vue3-pnpm/deploy/compose/production/.env.example",
+        "templates/vue3-pnpm/deploy/compose/production/compose.yaml",
+        "templates/vue3-pnpm/deploy/docker/production/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/production/Dockerfile",
+        "templates/vue3-pnpm/deploy/docker/production/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/production/nginx.conf"
+      ],
+      "migrationNotes": [
+        "严禁通过前端环境变量注入后端私密凭据，仅注入前端公开运行配置"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/compose/production/artifact",
+      "stack": "vue3-pnpm",
+      "target": "compose",
+      "tier": "production",
+      "buildMode": "artifact",
+      "title": "Vue 3 Compose 生产级（产物构建）",
+      "summary": "生产 Compose 编排 + Dockerfile.artifact 秒级装配外部 dist/",
+      "whenToUse": ["外部编译 dist/ 后使用 Compose 单机生产上线"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "distDir": "app/dist", "ghcrImage": "ghcr.io/atengk/vue3-pnpm:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production"},
+      "readme": "templates/vue3-pnpm/deploy/compose/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/compose/production/compose.yaml",
+      "files": [
+        "templates/vue3-pnpm/deploy/compose/production/.env.example",
+        "templates/vue3-pnpm/deploy/compose/production/compose.yaml",
+        "templates/vue3-pnpm/deploy/docker/production/Dockerfile.artifact",
+        "templates/vue3-pnpm/deploy/docker/production/Dockerfile.artifact.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/production/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/production/nginx.conf"
+      ],
+      "migrationNotes": [
+        "启动传入 DOCKERFILE=Dockerfile.artifact"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/compose/hardened/source",
+      "stack": "vue3-pnpm",
+      "target": "compose",
+      "tier": "hardened",
+      "buildMode": "source",
+      "title": "Vue 3 Compose 企业加固级（源码构建/直接拉取）",
+      "summary": "read_only + /tmp tmpfs + cap_drop ALL + 严格 CSP 与只读静态层",
+      "whenToUse": ["单机高安全合规 Vue 3 Compose 部署"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:hardened"},
+      "readme": "templates/vue3-pnpm/deploy/compose/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/compose/hardened/compose.yaml",
+      "files": [
+        "templates/vue3-pnpm/.dockerignore",
+        "templates/vue3-pnpm/deploy/compose/hardened/.env.example",
+        "templates/vue3-pnpm/deploy/compose/hardened/compose.yaml",
+        "templates/vue3-pnpm/deploy/docker/hardened/.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile",
+        "templates/vue3-pnpm/deploy/docker/hardened/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/hardened/nginx.conf"
+      ],
+      "migrationNotes": [
+        "上线前将 APP_IMAGE 锁定为不可变标签或 Digest，并按后端域名调整 hardened/nginx.conf CSP"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/compose/hardened/artifact",
+      "stack": "vue3-pnpm",
+      "target": "compose",
+      "tier": "hardened",
+      "buildMode": "artifact",
+      "title": "Vue 3 Compose 企业加固级（产物构建）",
+      "summary": "企业加固级 Compose + Dockerfile.artifact 零 Node 装配外部 dist/",
+      "whenToUse": ["外部编译 dist/ 后使用企业加固级 Compose 部署"],
+      "constraints": {"requiresContainerRuntime": true, "readOnlyRootFilesystem": true, "nonRootUid": "101:101"},
+      "defaults": {"appPort": 8080, "distDir": "app/dist", "ghcrImage": "ghcr.io/atengk/vue3-pnpm:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:hardened"},
+      "readme": "templates/vue3-pnpm/deploy/compose/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/compose/hardened/compose.yaml",
+      "files": [
+        "templates/vue3-pnpm/deploy/compose/hardened/.env.example",
+        "templates/vue3-pnpm/deploy/compose/hardened/compose.yaml",
+        "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile.artifact",
+        "templates/vue3-pnpm/deploy/docker/hardened/Dockerfile.artifact.dockerignore",
+        "templates/vue3-pnpm/deploy/docker/hardened/docker-entrypoint.sh",
+        "templates/vue3-pnpm/deploy/docker/hardened/nginx.conf"
+      ],
+      "migrationNotes": [
+        "启动传入 DOCKERFILE=Dockerfile.artifact，保留 /tmp tmpfs 挂载与 CSP 策略校验"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/systemd/quickstart",
+      "stack": "vue3-pnpm",
+      "target": "systemd",
+      "tier": "quickstart",
+      "buildMode": "none",
+      "title": "Vue 3 systemd/Nginx 托管快速级",
+      "summary": "依托系统 nginx.service 托管静态产物，原子目录切换与 SPA History 回退",
+      "whenToUse": ["传统 Linux 宿主机通过系统 Nginx 快速托管 Vue 3 静态站点"],
+      "constraints": {"requiresRoot": true, "requiresSystemd": true, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 80, "installRoot": "/var/www/vue3-pnpm"},
+      "readme": "templates/vue3-pnpm/deploy/systemd/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/systemd/quickstart/nginx.conf",
+      "files": [
+        "templates/vue3-pnpm/deploy/systemd/quickstart/app.env.example",
+        "templates/vue3-pnpm/deploy/systemd/quickstart/deploy.sh",
+        "templates/vue3-pnpm/deploy/systemd/quickstart/healthcheck.sh",
+        "templates/vue3-pnpm/deploy/systemd/quickstart/nginx.conf",
+        "templates/vue3-pnpm/deploy/systemd/quickstart/rollback.sh"
+      ],
+      "migrationNotes": [
+        "纯静态 SPA 不编造 Node.js 常驻服务，直接交由系统 nginx.service 托管"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/systemd/production",
+      "stack": "vue3-pnpm",
+      "target": "systemd",
+      "tier": "production",
+      "buildMode": "none",
+      "title": "Vue 3 systemd/Nginx 托管生产级",
+      "summary": "原子目录切换、按版本动态生成 config.js、分级缓存头与一键回滚",
+      "whenToUse": ["传统 Linux 虚拟机生产托管前端静态站点"],
+      "constraints": {"requiresRoot": true, "requiresSystemd": true, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 80, "installRoot": "/var/www/vue3-pnpm"},
+      "readme": "templates/vue3-pnpm/deploy/systemd/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/systemd/production/nginx.conf",
+      "files": [
+        "templates/vue3-pnpm/deploy/systemd/production/app.env.example",
+        "templates/vue3-pnpm/deploy/systemd/production/deploy.sh",
+        "templates/vue3-pnpm/deploy/systemd/production/healthcheck.sh",
+        "templates/vue3-pnpm/deploy/systemd/production/nginx.conf",
+        "templates/vue3-pnpm/deploy/systemd/production/rollback.sh"
+      ],
+      "migrationNotes": [
+        "配置 /etc/vue3-pnpm/app.env，每次 deploy.sh 随版本切换自动生成 config.js"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/systemd/hardened",
+      "stack": "vue3-pnpm",
+      "target": "systemd",
+      "tier": "hardened",
+      "buildMode": "none",
+      "title": "Vue 3 systemd/Nginx 托管企业加固级",
+      "summary": "只读权限收敛、严格 CSP 与非只读方法拦截、健康探针失败自动回滚",
+      "whenToUse": ["高安全要求的宿主机 Nginx 静态托管"],
+      "constraints": {"requiresRoot": true, "requiresSystemd": true, "requiresContainerRuntime": false},
+      "defaults": {"appPort": 80, "installRoot": "/var/www/vue3-pnpm"},
+      "readme": "templates/vue3-pnpm/deploy/systemd/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/systemd/hardened/nginx.conf",
+      "files": [
+        "templates/vue3-pnpm/deploy/systemd/hardened/app.env.example",
+        "templates/vue3-pnpm/deploy/systemd/hardened/deploy.sh",
+        "templates/vue3-pnpm/deploy/systemd/hardened/healthcheck.sh",
+        "templates/vue3-pnpm/deploy/systemd/hardened/nginx.conf",
+        "templates/vue3-pnpm/deploy/systemd/hardened/rollback.sh"
+      ],
+      "migrationNotes": [
+        "按需更新 hardened/nginx.conf 中 CSP connect-src 指令及 HTTPS/TLS 配置"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/kubernetes/quickstart",
+      "stack": "vue3-pnpm",
+      "target": "kubernetes",
+      "tier": "quickstart",
+      "buildMode": "none",
+      "title": "Vue 3 Kubernetes 快速级",
+      "summary": "非特权 8080 容器 + Service(80->8080) + Ingress + Kustomize 聚合",
+      "whenToUse": ["Kubernetes 测试环境快速托管前端应用"],
+      "constraints": {"requiresKubernetes": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"servicePort": 80, "targetPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:quickstart", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:quickstart"},
+      "readme": "templates/vue3-pnpm/deploy/kubernetes/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/kubernetes/quickstart/kustomization.yaml",
+      "files": [
+        "templates/vue3-pnpm/deploy/kubernetes/quickstart/deployment.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/quickstart/ingress.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/quickstart/kustomization.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/quickstart/service.yaml"
+      ],
+      "migrationNotes": [
+        "调整 ingress.yaml 占位域名并在 kustomization.yaml images 块切换国内 ACR 或私有仓库"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/kubernetes/production",
+      "stack": "vue3-pnpm",
+      "target": "kubernetes",
+      "tier": "production",
+      "buildMode": "none",
+      "title": "Vue 3 Kubernetes 生产级",
+      "summary": "ConfigMap 运行时注入、三探针、preStop 摘流、HPA 与 PDB 弹性基线",
+      "whenToUse": ["Kubernetes 生产集群交付前端 SPA 应用"],
+      "constraints": {"requiresKubernetes": true, "readOnlyRootFilesystem": false, "nonRootUid": "101:101"},
+      "defaults": {"servicePort": 80, "targetPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:production", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:production"},
+      "readme": "templates/vue3-pnpm/deploy/kubernetes/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/kubernetes/production/kustomization.yaml",
+      "files": [
+        "templates/vue3-pnpm/deploy/kubernetes/production/configmap.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/production/deployment.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/production/hpa.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/production/ingress.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/production/kustomization.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/production/pdb.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/production/service.yaml"
+      ],
+      "migrationNotes": [
+        "更新 configmap.yaml 中的 APP_* 参数后执行 rollout restart 刷新 /config.js"
+      ]
+    },
+    {
+      "id": "vue3-pnpm/kubernetes/hardened",
+      "stack": "vue3-pnpm",
+      "target": "kubernetes",
+      "tier": "hardened",
+      "buildMode": "none",
+      "title": "Vue 3 Kubernetes 企业加固级",
+      "summary": "readOnlyRootFilesystem + /tmp emptyDir + capabilities DROP ALL + NetworkPolicy 隔离",
+      "whenToUse": ["受控 Kubernetes 集群严格安全合规交付前端应用"],
+      "constraints": {"requiresKubernetes": true, "readOnlyRootFilesystem": true, "nonRootUid": "101:101"},
+      "defaults": {"servicePort": 80, "targetPort": 8080, "ghcrImage": "ghcr.io/atengk/vue3-pnpm:hardened", "acrImage": "registry.cn-chengdu.aliyuncs.com/atengk/vue3-pnpm:hardened"},
+      "readme": "templates/vue3-pnpm/deploy/kubernetes/README.md",
+      "entryFile": "templates/vue3-pnpm/deploy/kubernetes/hardened/kustomization.yaml",
+      "files": [
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/configmap.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/deployment.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/hpa.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/ingress.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/kustomization.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/networkpolicy.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/pdb.yaml",
+        "templates/vue3-pnpm/deploy/kubernetes/hardened/service.yaml"
+      ],
+      "migrationNotes": [
+        "上线前必须在 kustomization.yaml 锁定不可变标签或 digest",
+        "核对 networkpolicy.yaml 中 ingress-nginx 命名空间选择器是否与集群一致"
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "local-quickstart",
+      "title": "本地 1 分钟快速体验启动",
+      "matchCondition": "具备 Docker Desktop / Compose，想以最少配置验证容器构建与运行",
+      "recommendedIds": ["spring-boot-jar/compose/quickstart/source", "vue3-pnpm/compose/quickstart/source"]
+    },
+    {
+      "id": "ci-artifact-docker",
+      "title": "CI 已编译出 Jar 或 dist/，零工具链秒级封镜",
+      "matchCondition": "外部流水线先执行单测打包，希望跳过容器内 Maven/Node 依赖下载",
+      "recommendedIds": ["spring-boot-jar/docker/production/artifact", "spring-boot-jar/docker/hardened/artifact", "vue3-pnpm/docker/production/artifact", "vue3-pnpm/docker/hardened/artifact"]
+    },
+    {
+      "id": "linux-vm-systemd",
+      "title": "传统 Linux 虚拟机（有 root 与 systemd，不上容器）",
+      "matchCondition": "标准虚机或物理机，使用原生 systemd 与系统 Nginx 原子发布回滚",
+      "recommendedIds": ["spring-boot-jar/systemd/production", "spring-boot-jar/systemd/hardened", "vue3-pnpm/systemd/production", "vue3-pnpm/systemd/hardened"]
+    },
+    {
+      "id": "non-root-no-systemd",
+      "title": "受限 Linux 主机（无 root 权限且无 systemd）",
+      "matchCondition": "普通业务账号、无 Docker 也无 systemd 权限，需单根目录进程托管",
+      "recommendedIds": ["spring-boot-jar/shell/production", "spring-boot-jar/shell/hardened"]
+    },
+    {
+      "id": "k8s-hardened",
+      "title": "高安全合规 Kubernetes 线上部署",
+      "matchCondition": "要求只读根文件系统、非 root、全量删除 Capabilities、HPA/PDB 与网络隔离",
+      "recommendedIds": ["spring-boot-jar/kubernetes/hardened", "vue3-pnpm/kubernetes/hardened"]
+    },
+    {
+      "id": "custom-runtime-base",
+      "title": "统一构建或复用企业基础运行镜像底座",
+      "matchCondition": "希望先预置统一 OS 补丁、时区、字体、非 root 与 tini 底座供多项目复用",
+      "recommendedIds": ["openjdk21-jre", "nginx-unprivileged"]
+    }
+  ]
+}

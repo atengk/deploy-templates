@@ -56,6 +56,23 @@ jobs:
           fi
           git ls-files '*.sh' | xargs -r shellcheck
 
+      - name: 校验模板检索与最小模板包保真导出脚本（export-template.sh）
+        run: |
+          bash scripts/export-template.sh --list
+          bash scripts/export-template.sh --list --format json >/dev/null
+          bash scripts/export-template.sh --scenarios
+          bash scripts/export-template.sh --show spring-boot-jar/docker/hardened/artifact
+          TMP_EXPORT="$(mktemp -d)"
+          trap 'rm -rf "${TMP_EXPORT}"' EXIT
+          bash scripts/export-template.sh --export spring-boot-jar/compose/hardened/artifact --out "${TMP_EXPORT}/sb-compose"
+          test -s "${TMP_EXPORT}/sb-compose/templates/spring-boot-jar/deploy/compose/hardened/compose.yaml"
+          test -s "${TMP_EXPORT}/sb-compose/templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact"
+          test -s "${TMP_EXPORT}/sb-compose/templates/spring-boot-jar/deploy/docker/hardened/Dockerfile.artifact.dockerignore"
+          test -x "${TMP_EXPORT}/sb-compose/templates/spring-boot-jar/deploy/docker/hardened/entrypoint.sh"
+          bash scripts/export-template.sh --export openjdk21-jre --out "${TMP_EXPORT}/jre-base"
+          test -s "${TMP_EXPORT}/jre-base/base-images/openjdk21-jre/Dockerfile"
+          test -x "${TMP_EXPORT}/jre-base/base-images/openjdk21-jre/build.sh"
+
   spring-boot-gate:
     name: Spring Boot 3 应用、基础镜像与容器门禁
     needs: repo-baseline
